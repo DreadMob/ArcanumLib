@@ -63,6 +63,10 @@ public class EntityBehaviorDrivable : EntityBehavior, IRenderer
     /// persisted (WatchedAttributes serialize) and synced to every client.</summary>
     private const string EngineAttributeKey = "drivableEngineOn";
 
+    /// <summary>Watched-attribute key holding cruise control (auto-drive forward) —
+    /// synced to every client; cleared on reverse, engine off, or driver exit.</summary>
+    private const string CruiseAttributeKey = "drivableCruise";
+
     private DrivableParams _params = new();
     private IMountable? _mountable;
     private EntityBehaviorPassivePhysicsMultiBox? _multiBoxPhysics;
@@ -73,6 +77,7 @@ public class EntityBehaviorDrivable : EntityBehavior, IRenderer
     private float _throttleInput;
     private float _steerInput;
     private float _maxSpeedFactor = 1f;
+    private float _turnSpeedFactor = 1f;
     private bool _isBlocked;
 
     private double _lastX;
@@ -147,6 +152,16 @@ public class EntityBehaviorDrivable : EntityBehavior, IRenderer
     }
 
     /// <summary>
+    /// External yaw-rate multiplier (0.1..2.5). Values below 1 model heavy cargo
+    /// or drag making the machine sluggish to turn. Non-finite values are rejected.
+    /// </summary>
+    public float TurnSpeedFactor
+    {
+        get => _turnSpeedFactor;
+        set => _turnSpeedFactor = float.IsFinite(value) ? GameMath.Clamp(value, 0.1f, 2.5f) : 1f;
+    }
+
+    /// <summary>
     /// True when the entity tried to move this tick but could not: either
     /// <see cref="DrivableParams.WaterOnly" /> is set and the entity's feet are not in a
     /// liquid, or forward motion is stalled by terrain.
@@ -185,6 +200,26 @@ public class EntityBehaviorDrivable : EntityBehavior, IRenderer
         if (!IsDriver(byEntity)) return false;
         entity.WatchedAttributes.SetBool(EngineAttributeKey, on);
         entity.WatchedAttributes.MarkPathDirty(EngineAttributeKey);
+        if (!on && CruiseOn)
+        {
+            entity.WatchedAttributes.SetBool(CruiseAttributeKey, false);
+            entity.WatchedAttributes.MarkPathDirty(CruiseAttributeKey);
+        }
+        return true;
+    }
+
+    /// <summary>Cruise control (auto-drive forward): holds forward throttle without holding W.
+    /// Disengages when the driver presses S, turns the engine off, or leaves the seat.</summary>
+    public bool CruiseOn => entity.WatchedAttributes.GetBool(CruiseAttributeKey, false);
+
+    /// <summary>Driver-only cruise toggle. Server-side authority.</summary>
+    public bool SetCruiseOn(Entity? byEntity, bool on)
+    {
+        if (entity.World.Side != EnumAppSide.Server) return false;
+        if (!IsDriver(byEntity)) return false;
+        if (on && !EngineOn) return false;
+        entity.WatchedAttributes.SetBool(CruiseAttributeKey, on);
+        entity.WatchedAttributes.MarkPathDirty(CruiseAttributeKey);
         return true;
     }
 
@@ -371,11 +406,36 @@ public class EntityBehaviorDrivable : EntityBehavior, IRenderer
         float rawThrottle = 0f;
         float rawSteer = 0f;
         bool engineOn = EngineOn;
+        bool cruise = CruiseOn;
         if (controlled && controls != null && engineOn)
         {
             bool forward = controls.Forward;
             bool backward = controls.Backward;
-            rawThrottle = forward == backward ? 0f : forward ? 1f : -1f;
+            if (cruise)
+            {
+                if (backward)
+                {
+                    if (server)
+                    {
+                        entity.WatchedAttributes.SetBool(CruiseAttributeKey, false);
+                        entity.WatchedAttributes.MarkPathDirty(CruiseAttributeKey);
+                    }
+                    rawThrottle = -1f;
+                }
+                else
+                {
+                    rawThrottle = 1f;
+                }
+            }
+            else
+            {
+                rawThrottle = forward == backward ? 0f : forward ? 1f : -1f;
+            }
+        }
+        else if (cruise && server)
+        {
+            entity.WatchedAttributes.SetBool(CruiseAttributeKey, false);
+            entity.WatchedAttributes.MarkPathDirty(CruiseAttributeKey);
         }
         // Steering needs power too — a dead boiler (no heat, no steam) leaves
         // the wheel locked even though a driver sits behind it.
@@ -429,8 +489,9 @@ public class EntityBehaviorDrivable : EntityBehavior, IRenderer
                 ? GameMath.Clamp(MathF.Abs(_currentSpeed) / _params.MaxSpeed, 0f, 1f)
                 : 0f;
             float steerFactor = 1f + (_params.SteerFalloff - 1f) * speedFrac;
-            float yawTarget = _steerInput * _params.TurnSpeed * turnCurve * steerFactor;
-            _yawRate += (yawTarget - _yawRate) * GameMath.Clamp(_params.SteerK * dt, 0f, 1f);
+            float yawTarget = _steerInput * _params.TurnSpeed * _turnSpeedFactor * turnCurve * steerFactor;
+            float steerK = _params.SteerK * MathF.Min(1f, _turnSpeedFactor);
+            _yawRate += (yawTarget - _yawRate) * GameMath.Clamp(steerK * dt, 0f, 1f);
             if (_params.SteerDragK > 0f && speedFrac > 0f)
             {
                 _currentSpeed *= MathF.Pow(

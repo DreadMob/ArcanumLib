@@ -92,6 +92,7 @@ public class ArcanumLibModSystem : ModSystem
         GroundStorageCullFacesPatch.Apply();
         DisplayCullFacesPatch.Apply();
         AtlasMipGridPatch.Apply();
+        LiquidMeshGuardPatch.Apply(capi);
         ArcanumLib.Entities.SeatBodyLock.Apply();
         _runtime.Initialize();
     }
@@ -188,6 +189,7 @@ public class ArcanumLibModSystem : ModSystem
         GroundStorageCullFacesPatch.Dispose();
         DisplayCullFacesPatch.Dispose();
         AtlasMipGridPatch.Dispose();
+        LiquidMeshGuardPatch.Dispose();
         ArcanumLib.Entities.SeatBodyLock.Dispose();
         if (_groundPiles) { ArcanumLib.Blocks.GroundPiles.Dispose(); _groundPiles = false; }
         // GL textures: freed here, on the client's main thread (the lifecycle may run on the server thread)
