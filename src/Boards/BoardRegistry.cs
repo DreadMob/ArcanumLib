@@ -316,7 +316,8 @@ namespace ArcanumLib.Boards
                     TargetNames = names != null && names.Count == targets.Count ? names.ToList() : new List<string>(),
                     HasDemand = goal.HasDemand,
                     ConfirmDays = goal.ConfirmDays,
-                    TargetIsItem = goal.TargetIsItem
+                    TargetIsItem = goal.TargetIsItem,
+                    EmptyTargetsHint = goal.EmptyTargetsHint
                 });
             }
             serverChannel!.SendPacket(packet, player);

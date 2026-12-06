@@ -43,6 +43,7 @@ namespace ArcanumLib.Boards.Gui
         }
 
         private BoardGoalInfo? Goal => goalIndex >= 0 && goalIndex < packet.Goals.Count ? packet.Goals[goalIndex] : null;
+        private GuiElementTextInput? TargetInput => SingleComposer?.GetElement("target") as GuiElementTextInput;
 
         public override void OnGuiOpened()
         {
@@ -87,7 +88,7 @@ namespace ArcanumLib.Boards.Gui
             // Keep what was typed when the goal changes.
             string? keepTitle = SingleComposer?.GetTextInput("title")?.GetText();
             string? keepDesc = SingleComposer?.GetTextArea("description")?.GetText();
-            string? keepTarget = goalChanged ? null : SingleComposer?.GetTextInput("target")?.GetText();
+            string? keepTarget = goalChanged ? null : TargetInput?.GetText();
             float? keepDemand = goalChanged ? null : SingleComposer?.GetNumberInput("demand")?.GetValue();
             var keepRewards = new System.Collections.Generic.Dictionary<int, float>();
             for (int i = 0; i < packet.RewardFields.Count; i++)
@@ -134,6 +135,11 @@ namespace ArcanumLib.Boards.Gui
                 var names = goal.TargetNames.Count == targets.Length ? goal.TargetNames.ToArray() : targets.Select(TargetName).ToArray();
                 composer.AddDropDown(targets, names, 0, (_, _) => { }, Field(y), "target");
                 y += RowH + Gap;
+            }
+            else if (goal?.EmptyTargetsHint is { } hint)
+            {
+                composer.AddStaticText(Lang.Get(hint), dim, ElementBounds.Fixed(LabelW, y, fieldW, 42));
+                y += 42 + Gap;
             }
             else if (goal?.TargetIsItem == true)
             {
@@ -226,7 +232,7 @@ namespace ArcanumLib.Boards.Gui
             composer.EndChildElements();
             SingleComposer = composer.Compose();
             if (goal?.HasDemand != false) SingleComposer.GetNumberInput("demand").SetValue(keepDemand ?? 1);
-            if (keepTarget != null) SingleComposer.GetTextInput("target")?.SetValue(keepTarget);
+            if (keepTarget != null) TargetInput?.SetValue(keepTarget);
             SingleComposer.GetNumberInput("expire").SetValue((float)(expireDays ?? packet.ExpireDaysDefault));
             UpdateExpire();
             var title = SingleComposer.GetTextInput("title");
@@ -234,7 +240,8 @@ namespace ArcanumLib.Boards.Gui
             if (keepTitle != null) title?.SetValue(keepTitle);
             if (goal != null) title?.SetPlaceHolderText(Lang.Get(goal.NameKey));
             if (keepDesc != null) SingleComposer.GetTextArea("description")?.SetValue(keepDesc);
-            if (SingleComposer.GetElement("submit") is ArcanumButton submit) submit.Enabled = packet.Goals.Count > 0 && packet.CooldownRemainingHours <= 0;
+            if (SingleComposer.GetElement("submit") is ArcanumButton submit)
+                submit.Enabled = goal != null && !MissingTargets(goal) && packet.CooldownRemainingHours <= 0;
             for (int i = 0; i < packet.RewardFields.Count; i++)
             {
                 if (keepRewards.TryGetValue(i, out float v)) SingleComposer.GetNumberInput("reward" + i)?.SetValue(v);
@@ -264,6 +271,9 @@ namespace ArcanumLib.Boards.Gui
         private bool goalChanged;
         private double? expireDays;
         private string? pickedCode;
+        private string? pickedName;
+
+        private static bool MissingTargets(BoardGoalInfo goal) => goal.Targets.Count == 0 && goal.EmptyTargetsHint != null;
 
         private void SelectGoal(int index)
         {
@@ -272,6 +282,7 @@ namespace ArcanumLib.Boards.Gui
             goalIndex = index;
             goalChanged = true;
             pickedCode = null;
+            pickedName = null;
             Compose();
         }
 
@@ -297,14 +308,19 @@ namespace ArcanumLib.Boards.Gui
                 return true;
             }
             pickedCode = stack.Collectible.Code.ToString();
-            SingleComposer.GetTextInput("target")?.SetValue(stack.GetName());
+            pickedName = stack.GetName();
+            TargetInput?.SetValue(pickedName);
             UpdateTargetInfo();
             return true;
         }
 
         private void OnTargetTyped(string text)
         {
-            if (pickedCode != null && text != TargetName(pickedCode)) pickedCode = null;
+            if (pickedCode != null && text != pickedName)
+            {
+                pickedCode = null;
+                pickedName = null;
+            }
             UpdateTargetInfo();
         }
 
@@ -312,15 +328,14 @@ namespace ArcanumLib.Boards.Gui
         {
             var info = SingleComposer?.GetDynamicText("targetinfo");
             if (info == null) return;
-            string text = SingleComposer!.GetTextInput("target")?.GetText() ?? "";
-            string? code = ResolveItemCode(text);
-            info.SetNewText(string.IsNullOrWhiteSpace(text) ? Lang.Get("arcanumlib:board-post-target-hint")
-                : code != null ? Lang.Get("arcanumlib:board-post-target-found", TargetName(code))
-                : Lang.Get("arcanumlib:board-post-target-unknown"));
+            string text = TargetInput?.GetText() ?? "";
+            string? code = ResolveItemCode(text, resolveName: false);
+            info.SetNewText(code != null ? Lang.Get("arcanumlib:board-post-target-found", pickedName ?? TargetName(code))
+                : Lang.Get("arcanumlib:board-post-target-hint"));
         }
 
         /// <summary>The item code for what was typed: the held item picked, a code, or an exact item name.</summary>
-        private string? ResolveItemCode(string text)
+        private string? ResolveItemCode(string text, bool resolveName = true)
         {
             text = text.Trim();
             if (text.Length == 0) return null;
@@ -331,6 +346,7 @@ namespace ArcanumLib.Boards.Gui
                 var loc = new AssetLocation(text);
                 return capi.World.GetItem(loc) != null || capi.World.GetBlock(loc) != null ? loc.ToString() : null;
             }
+            if (!resolveName) return null;
             foreach (var obj in capi.World.Collectibles)
             {
                 if (obj?.Code == null) continue;
@@ -359,9 +375,9 @@ namespace ArcanumLib.Boards.Gui
         private bool OnSubmit()
         {
             var goal = Goal;
-            if (goal == null) return true;
+            if (goal == null || MissingTargets(goal)) return true;
 
-            string? typed = SingleComposer.GetTextInput("target")?.GetText();
+            string? typed = TargetInput?.GetText();
             string? target = goal.Targets.Count > 0
                 ? SingleComposer.GetDropDown("target")?.SelectedValue
                 : goal.TargetIsItem ? ResolveItemCode(typed ?? "") ?? typed : typed;

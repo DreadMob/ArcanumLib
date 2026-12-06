@@ -4,6 +4,7 @@ using System.Reflection;
 using HarmonyLib;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.GameContent;
@@ -71,10 +72,9 @@ public static class GroundPiles
         // Ground storage overrides both since 1.22, so the display's own getOrCreateMesh is hooked as well: shelves,
         // cases and mod displays go through it. Older games resolve both lookups to the same method.
         _harmony.Patch(AccessTools.Method(t, "getMeshCacheKey"), postfix: Hook(nameof(MeshKeyPostfix)));
-        var groundMesh = AccessTools.Method(t, "getOrCreateMesh");
         var displayMesh = AccessTools.DeclaredMethod(typeof(BlockEntityDisplay), "getOrCreateMesh");
-        _harmony.Patch(groundMesh, prefix: Hook(nameof(MeshPrefix)));
-        if (displayMesh != groundMesh) _harmony.Patch(displayMesh, prefix: Hook(nameof(MeshPrefix)));
+        _harmony.Patch(GroundMesh, prefix: Hook(nameof(MeshPrefix)));
+        if (displayMesh != GroundMesh) _harmony.Patch(displayMesh, prefix: Hook(nameof(MeshPrefix)));
         _harmony.Patch(AccessTools.Method(typeof(BlockPitkiln), nameof(BlockPitkiln.TryCreateKiln)), prefix: Hook(nameof(PitKilnPrefix)));
     }
 
@@ -263,6 +263,7 @@ public static class GroundPiles
     }
 
     private static readonly MethodInfo GetDefaultMesh = AccessTools.Method(typeof(BlockEntityDisplay), "getDefaultMesh");
+    private static readonly MethodInfo GroundMesh = AccessTools.Method(typeof(BlockEntityGroundStorage), "getOrCreateMesh");
     private static readonly MethodInfo ApplyTransforms = AccessTools.Method(typeof(BlockEntityDisplay), "applyDefaultTranforms");
     // Declared on the display: invoked on a shelf, ground storage's own override would throw "does not match target
     // type" and the shelf drew nothing; virtual dispatch still reaches that override for piles.
@@ -292,17 +293,64 @@ public static class GroundPiles
     public static bool MeshPrefix(BlockEntityDisplay __instance, ItemSlot slot, ref MeshData __result)
     {
         bool onDisplay = IsOpenOnDisplay(__instance, slot);
-        if (!onDisplay && (__instance is not BlockEntityGroundStorage gs || !IsLoneOpen(gs, slot))) return true;
+        var source = __instance is BlockEntityGroundStorage { StorageProps.Layout: EnumGroundStorageLayout.Messy12 }
+            && slot.Itemstack?.Collectible is IContainedMeshSource contained
+            && slot.Itemstack.Collectible.Attributes?["compactGroundStack"].AsBool(false) == true ? contained : null;
+        if (source == null && !onDisplay && (__instance is not BlockEntityGroundStorage gs || !IsLoneOpen(gs, slot))) return true;
         var cache = (Dictionary<string, MeshData>)MeshCacheGetter.Invoke(__instance, null)!;
         string key = (string)MeshKey.Invoke(__instance, new object[] { slot })!;   // same key OnTesselation looks up
         if (!cache.TryGetValue(key, out var mesh))
         {
-            mesh = (MeshData)GetDefaultMesh.Invoke(__instance, new object?[] { slot.Itemstack })!;
-            if (onDisplay) ApplyTransforms.Invoke(__instance, new object[] { slot.Itemstack!, mesh });
+            if (source != null && __instance.Api is ICoreClientAPI capi)
+            {
+                if (Environment.CurrentManagedThreadId != RuntimeEnv.MainThreadId)
+                {
+                    var stack = slot.Itemstack;
+                    capi.Event.EnqueueMainThreadTask(() =>
+                    {
+                        if (!ReferenceEquals(stack, slot.Itemstack) || capi.World.BlockAccessor.GetBlockEntity(__instance.Pos) != __instance) return;
+                        GroundMesh.Invoke(__instance, new object[] { slot, 0 });
+                    }, "arcanumlib-compact-ground-mesh");
+                    throw new RetryTesselationException("Compact ground pile is preparing its block atlas mesh.");
+                }
+                var piece = source.GenMesh(slot, capi.BlockTextureAtlas, __instance.Pos);
+                if (piece == null || piece.VerticesCount == 0) return true;
+                ApplyTransforms.Invoke(__instance, new object[] { slot.Itemstack!, piece });
+                mesh = CompactStack(piece, slot.StackSize);
+            }
+            else
+            {
+                mesh = (MeshData)GetDefaultMesh.Invoke(__instance, new object?[] { slot.Itemstack })!;
+                if (onDisplay) ApplyTransforms.Invoke(__instance, new object[] { slot.Itemstack!, mesh });
+            }
             cache[key] = mesh;
         }
         __result = mesh;
         return false;
+    }
+
+    private static MeshData CompactStack(MeshData piece, int count)
+    {
+        float radius = 0, bottom = float.MaxValue, top = float.MinValue;
+        for (int i = 0; i < piece.VerticesCount * 3; i += 3)
+        {
+            float x = piece.xyz[i] - 0.5f, z = piece.xyz[i + 2] - 0.5f;
+            radius = Math.Max(radius, MathF.Sqrt(x * x + z * z));
+            bottom = Math.Min(bottom, piece.xyz[i + 1]);
+            top = Math.Max(top, piece.xyz[i + 1]);
+        }
+        float step = Math.Max(0.005f, top - bottom);
+        var mesh = piece.Clone().Clear();
+        int columns = Math.Clamp((count + 2) / 3, 1, 4);
+        float spread = columns == 1 ? 0 : radius / MathF.Sin(MathF.PI / columns);
+        for (int i = 0; i < count; i++)
+        {
+            int col = i % columns, layer = i / columns;
+            float angle = MathF.Tau * col / columns;
+            var turned = piece.Clone().Rotate(new Vec3f(0.5f, 0, 0.5f), 0, FanYaw[i % FanYaw.Length] * GameMath.DEG2RAD, 0);
+            mesh.AddMeshData(turned, spread * MathF.Cos(angle), layer * step - bottom, spread * MathF.Sin(angle));
+        }
+        return mesh;
     }
 
     /// <summary>Vanilla "migrates" a SingleCenter storage holding 2+ items to Quadrants, which then refuses the 3rd item.</summary>

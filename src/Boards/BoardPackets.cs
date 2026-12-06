@@ -106,7 +106,7 @@ namespace ArcanumLib.Boards
         public List<string> Targets = new();
 
         /// <summary>The goal has a count (otherwise demand is 1).</summary>
-        [ProtoMember(4)]
+        [ProtoMember(4), System.ComponentModel.DefaultValue(true)]
         public bool HasDemand = true;
 
         /// <summary>Days the author has to accept the work (0 = the goal checks itself).</summary>
@@ -120,6 +120,9 @@ namespace ArcanumLib.Boards
         /// <summary>Display names of <see cref="Targets" /> (same order); empty = names from the codes.</summary>
         [ProtoMember(7)]
         public List<string> TargetNames = new();
+
+        [ProtoMember(8)]
+        public string? EmptyTargetsHint;
     }
 
     /// <summary>Server → client: the board's contracts.</summary>
