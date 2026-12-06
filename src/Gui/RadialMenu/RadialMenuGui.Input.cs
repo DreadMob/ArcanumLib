@@ -410,11 +410,13 @@ namespace ArcanumLib.Gui.RadialMenu
             if (_hoveredIndex == -2)
             {
                 TryClose();
+                args.Handled = true;
                 return;
             }
 
             if (HoveredItem() is { } item)
             {
+                args.Handled = true;
 
                 // Locked sector: no action, no submenu — keep the wheel open.
                 if (item.Disabled) return;
@@ -427,6 +429,10 @@ namespace ArcanumLib.Gui.RadialMenu
                     return;
                 }
 
+                if (item.CloseAfterClick)
+                {
+                    TryClose();
+                }
                 if (item.Action != null)
                 {
                     try { item.Action(); }
@@ -434,10 +440,6 @@ namespace ArcanumLib.Gui.RadialMenu
                     {
                         capi?.Logger?.Warning("[RadialMenuGui] Action swallowed exception: {0}", ex.Message);
                     }
-                }
-                if (item.CloseAfterClick)
-                {
-                    TryClose();
                 }
             }
         }
@@ -463,16 +465,16 @@ namespace ArcanumLib.Gui.RadialMenu
             if (_holdKey.HasValue && args.KeyCode == (int)_holdKey.Value)
             {
                 args.Handled = true;
-                if (HoveredItem() is { } item)
-                {
-                    if (!item.Disabled && item.Action != null)
-                        try { item.Action(); }
-                        catch (Exception ex)
-                        {
-                            capi?.Logger?.Warning("[RadialMenuGui] Hold-key action swallowed exception: {0}", ex.Message);
-                        }
-                }
+                var item = HoveredItem();
                 TryClose();
+                if (item != null && !item.Disabled && item.Action != null)
+                {
+                    try { item.Action(); }
+                    catch (Exception ex)
+                    {
+                        capi?.Logger?.Warning("[RadialMenuGui] Hold-key action swallowed exception: {0}", ex.Message);
+                    }
+                }
             }
         }
     }
