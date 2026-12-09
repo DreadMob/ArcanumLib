@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using Newtonsoft.Json;
 using Vintagestory.API.Common;
+using Vintagestory.API.Config;
 
 namespace ArcanumLib.Persistence;
 
@@ -14,9 +16,9 @@ public enum ConfigResultKind
     Success,
     /// <summary>Config file was missing; defaults were used.</summary>
     DefaultsUsed,
-    /// <summary>Config file existed but could not be parsed; defaults were used.</summary>
+    /// <summary>Config file existed but could not be parsed; defaults were used on the first load, a reload keeps the previous config.</summary>
     ParseFailed,
-    /// <summary>Validation failed; the invalid config was rejected.</summary>
+    /// <summary>Validation failed; the invalid config was rejected (defaults on the first load, the previous config on a reload).</summary>
     ValidationFailed,
     /// <summary>An I/O error occurred.</summary>
     IOError
@@ -85,9 +87,12 @@ public sealed class ModConfig<T> where T : class, new()
     private readonly System.Func<T, bool>? _validate;
     private readonly System.Action<T>? _onLoaded;
     private readonly JsonSerializerSettings _serializerSettings;
+    private bool _loaded;
+    private bool _brokenFileOnDisk;
 
     /// <summary>
-    /// The currently loaded config. Falls back to a new <c>T()</c> if loading failed.
+    /// The currently loaded config. Falls back to a new <c>T()</c> if the first load failed;
+    /// a failed reload keeps the previous value.
     /// </summary>
     public T Current { get; internal set; }
 
@@ -124,8 +129,14 @@ public sealed class ModConfig<T> where T : class, new()
     }
 
     /// <summary>
-    /// Loads the config from disk. If the file is missing or invalid, falls back to
-    /// <c>new T()</c> and logs a warning. Returns the load result.
+    /// The file name the broken config file is copied to before <see cref="Save" /> overwrites it.
+    /// </summary>
+    public string BrokenFilename => BrokenFilenameFor(_filename);
+
+    /// <summary>
+    /// Loads the config from disk. If the file is missing, <c>new T()</c> is used. If it is invalid, the first load
+    /// falls back to <c>new T()</c> and a later load keeps the previous <see cref="Current" />; the invalid file is
+    /// copied to <see cref="BrokenFilename" /> before the next <see cref="Save" /> overwrites it. Returns the load result.
     /// </summary>
     /// <returns>The load.</returns>
     public ConfigResult Load()
@@ -136,6 +147,8 @@ public sealed class ModConfig<T> where T : class, new()
             if (loaded == null)
             {
                 Current = new T();
+                _loaded = true;
+                _brokenFileOnDisk = false;
                 _onLoaded?.Invoke(Current);
                 _api.Logger?.Notification("[ArcanumLib] Config '{0}' not found; using defaults.", _filename);
                 return ConfigResult.DefaultsUsed($"Config '{_filename}' not found.");
@@ -143,31 +156,56 @@ public sealed class ModConfig<T> where T : class, new()
 
             if (_validate != null && !_validate(loaded))
             {
-                Current = new T();
-                _onLoaded?.Invoke(Current);
-                _api.Logger?.Warning("[ArcanumLib] Config '{0}' failed validation; using defaults.", _filename);
-                return ConfigResult.ValidationFailed($"Config '{_filename}' failed validation.");
+                _brokenFileOnDisk = true;
+                string kept = ApplyFallback();
+                _api.Logger?.Error("[ArcanumLib] Config '{0}' failed validation; {1}.", _filename, kept);
+                return ConfigResult.ValidationFailed($"Config '{_filename}' failed validation; {kept}.");
             }
 
             Current = loaded;
+            _loaded = true;
+            _brokenFileOnDisk = false;
             _onLoaded?.Invoke(Current);
             return ConfigResult.Success();
         }
         catch (Exception ex)
         {
-            Current = new T();
-            _onLoaded?.Invoke(Current);
-            _api.Logger?.Warning("[ArcanumLib] Failed to load config '{0}': {1}", _filename, ex.Message);
-            return ConfigResult.ParseFailed($"Failed to load config '{_filename}': {ex.Message}");
+            _brokenFileOnDisk = true;
+            string kept = ApplyFallback();
+            _api.Logger?.Error("[ArcanumLib] Failed to load config '{0}': {1}; {2}.", _filename, ex.Message, kept);
+            return ConfigResult.ParseFailed($"Failed to load config '{_filename}': {ex.Message}; {kept}.");
         }
     }
 
+    /// <summary>Uses defaults on the first load, keeps the live config afterwards. Returns what happened.</summary>
+    private string ApplyFallback()
+    {
+        if (_loaded) return "keeping the previous config";
+
+        Current = new T();
+        _loaded = true;
+        _onLoaded?.Invoke(Current);
+        return "using defaults";
+    }
+
     /// <summary>
-    /// Saves the current config to disk.
+    /// Saves the current config to disk. When the file on disk failed to load, it is first copied to
+    /// <see cref="BrokenFilename" />; if that copy fails, nothing is written and an IO error is returned.
     /// </summary>
     /// <returns>The save.</returns>
     public ConfigResult Save()
     {
+        if (_brokenFileOnDisk)
+        {
+            string? backupError = BackUpBrokenFile();
+            if (backupError != null)
+            {
+                _api.Logger?.Error("[ArcanumLib] Not saving config '{0}': the invalid file on disk could not be backed up ({1}).", _filename, backupError);
+                return ConfigResult.IOError($"Not saving config '{_filename}': backup failed ({backupError}).");
+            }
+            _brokenFileOnDisk = false;
+        }
+
         try
         {
             string json = JsonConvert.SerializeObject(Current, _serializerSettings);
@@ -183,7 +221,50 @@ public sealed class ModConfig<T> where T : class, new()
     }
 
     /// <summary>
-    /// Reloads the config from disk, replacing <see cref="Current" />.
+    /// Copies the config file that failed to load to <see cref="BrokenFilename" />. Valid JSON goes through the
+    /// config API; a file that is not JSON at all is copied byte for byte. Returns an error message or null.
+    /// </summary>
+    private string? BackUpBrokenFile()
+    {
+        string target = BrokenFilename;
+        try
+        {
+            var raw = _api.LoadModConfig(_filename);
+            if (raw != null) _api.StoreModConfig(raw, target);
+            _api.Logger?.Warning("[ArcanumLib] Config '{0}' failed to load; it was copied to '{1}' before saving.", _filename, target);
+            return null;
+        }
+        catch (Exception)
+        {
+            // Not parsable as JSON: copy the file itself.
+        }
+
+        try
+        {
+            string source = Path.Combine(GamePaths.ModConfig, _filename);
+            if (!File.Exists(source)) return null;
+            string destination = Path.Combine(GamePaths.ModConfig, target);
+            File.Copy(source, destination, overwrite: true);
+            _api.Logger?.Warning("[ArcanumLib] Config '{0}' failed to load; it was copied to '{1}' before saving.", _filename, target);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>"name.json" → "name.broken.json"; a name without extension gets ".broken.json".</summary>
+    internal static string BrokenFilenameFor(string filename)
+    {
+        string ext = Path.GetExtension(filename);
+        if (string.IsNullOrEmpty(ext)) return filename + ".broken.json";
+        return filename.Substring(0, filename.Length - ext.Length) + ".broken" + ext;
+    }
+
+    /// <summary>
+    /// Reloads the config from disk, replacing <see cref="Current" /> on success. On failure the previous
+    /// <see cref="Current" /> stays in place and the result reports the failure.
     /// </summary>
     /// <returns>The reload.</returns>
     public ConfigResult Reload() => Load();

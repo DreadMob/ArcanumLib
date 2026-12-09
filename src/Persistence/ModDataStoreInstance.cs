@@ -10,10 +10,21 @@ using Vintagestory.API.Server;
 namespace ArcanumLib.Persistence
 {
     /// <summary>
+    /// A store that knows which savegame it was loaded from.
+    /// </summary>
+    internal interface ISaveGameBoundStore
+    {
+        /// <summary>
+        /// Loads the store unless it is already loaded from the current savegame.
+        /// </summary>
+        void EnsureLoadedForCurrentSaveGame();
+    }
+
+    /// <summary>
     /// Generic implementation of a versioned per-savegame data store.
     /// </summary>
     /// <typeparam name="T">The data type stored by the consumer.</typeparam>
-    internal sealed class ModDataStoreInstance<T> : IModDataStore<T>
+    internal sealed class ModDataStoreInstance<T> : IModDataStore<T>, ISaveGameBoundStore
     {
         private readonly ICoreServerAPI? _sapi;
         private readonly Func<T> _factory;
@@ -22,6 +33,9 @@ namespace ArcanumLib.Persistence
         private T? _data;
         private bool _isLoaded;
         private bool _isDirty;
+        private bool _loadFailed;
+        private bool _saveBlockedLogged;
+        private object? _loadedSaveGame;
 
         /// <summary>
         /// The mod that owns this store.
@@ -52,6 +66,25 @@ namespace ArcanumLib.Persistence
             {
                 _dataLock.EnterReadLock();
                 try { return _isLoaded; }
+                finally { _dataLock.ExitReadLock(); }
+            }
+        }
+
+        /// <summary>
+        /// The savegame key that receives a copy of the stored bytes when loading them fails.
+        /// </summary>
+        public string BackupKey => StoreKey + ".loadfailed";
+
+        /// <summary>
+        /// Whether the last load failed. While true, <see cref="Data" /> holds factory defaults
+        /// and <see cref="Save" /> does not write, so the stored data stays intact.
+        /// </summary>
+        public bool LoadFailed
+        {
+            get
+            {
+                _dataLock.EnterReadLock();
+                try { return _loadFailed; }
                 finally { _dataLock.ExitReadLock(); }
             }
         }
@@ -152,21 +185,41 @@ namespace ArcanumLib.Persistence
             finally { _dataLock.ExitWriteLock(); }
         }
 
+        /// <summary>
+        /// Loads the data only when it has not been loaded from the current savegame yet.
+        /// Keeps unsaved in-memory changes when the store is already bound to that savegame.
+        /// </summary>
+        public void EnsureLoadedForCurrentSaveGame()
+        {
+            _dataLock.EnterWriteLock();
+            try
+            {
+                var saveGame = _sapi?.WorldManager?.SaveGame;
+                if (_isLoaded && saveGame != null && ReferenceEquals(saveGame, _loadedSaveGame)) return;
+                LoadCore();
+            }
+            finally { _dataLock.ExitWriteLock(); }
+        }
+
         private void LoadCore()
         {
             _data = _factory();
             _isDirty = false;
+            _loadFailed = false;
+            _saveBlockedLogged = false;
 
             var saveGame = _sapi?.WorldManager?.SaveGame;
+            _loadedSaveGame = saveGame;
             if (saveGame == null)
             {
                 _isLoaded = true;
                 return;
             }
 
+            byte[]? bytes = null;
             try
             {
-                var bytes = saveGame.GetData(StoreKey);
+                bytes = saveGame.GetData(StoreKey);
                 if (bytes == null || bytes.Length == 0)
                 {
                     _isLoaded = true;
@@ -177,17 +230,14 @@ namespace ArcanumLib.Persistence
                 var envelope = JsonConvert.DeserializeObject<ModDataStoreEnvelope>(json);
                 if (envelope == null)
                 {
-                    _sapi?.Logger?.Warning("[ArcanumLib] [ModDataStore] Could not parse stored data for {0}, using defaults.", StoreKey);
-                    _isLoaded = true;
+                    MarkLoadFailed(saveGame, bytes, "stored envelope could not be parsed");
                     return;
                 }
 
                 if (envelope.Version > DataVersion)
                 {
-                    _sapi?.Logger?.Warning("[ArcanumLib] [ModDataStore] Stored version {0} is newer than supported version {1} for {2}; using in-memory defaults without overwriting the original save data.",
-                        envelope.Version, DataVersion, StoreKey);
-                    _data = _factory();
-                    _isLoaded = true;
+                    MarkLoadFailed(saveGame, bytes,
+                        $"stored version {envelope.Version} is newer than supported version {DataVersion}");
                     return;
                 }
 
@@ -198,20 +248,14 @@ namespace ArcanumLib.Persistence
                     var migrator = _migrations.FirstOrDefault(m => m.fromVersion == version).migration;
                     if (migrator == null)
                     {
-                        _sapi?.Logger?.Warning("[ArcanumLib] [ModDataStore] Missing migration from version {0} for {1}; using in-memory defaults without overwriting the original save data.",
-                            version, StoreKey);
-                        _data = _factory();
-                        _isLoaded = true;
+                        MarkLoadFailed(saveGame, bytes, $"no migration is registered from version {version}");
                         return;
                     }
 
                     token = migrator(token);
                     if (token == null)
                     {
-                        _sapi?.Logger?.Warning("[ArcanumLib] [ModDataStore] Migration from version {0} returned null for {1}; using in-memory defaults without overwriting the original save data.",
-                            version, StoreKey);
-                        _data = _factory();
-                        _isLoaded = true;
+                        MarkLoadFailed(saveGame, bytes, $"migration from version {version} returned null");
                         return;
                     }
                 }
@@ -224,12 +268,46 @@ namespace ArcanumLib.Persistence
             }
             catch (Exception ex)
             {
-                _sapi?.Logger?.Warning("[ArcanumLib] [ModDataStore] Failed to load {0}: {1}", StoreKey, ex.Message);
+                if (bytes != null && bytes.Length > 0)
+                {
+                    MarkLoadFailed(saveGame, bytes, ex.Message);
+                    return;
+                }
+
+                _sapi?.Logger?.Error("[ArcanumLib] [ModDataStore] Failed to read {0} from the savegame: {1}", StoreKey, ex.Message);
                 _data = _factory();
+                _loadFailed = true;
+                _isLoaded = true;
+                return;
             }
 
             _isLoaded = true;
             _isDirty = false;
+        }
+
+        /// <summary>
+        /// Switches the store into the load-failed state: in-memory data stays at factory defaults,
+        /// saves are blocked so the stored bytes remain untouched, and a copy of the stored bytes
+        /// is written to <see cref="BackupKey" />.
+        /// </summary>
+        private void MarkLoadFailed(ISaveGame saveGame, byte[] storedBytes, string reason)
+        {
+            _data = _factory();
+            _loadFailed = true;
+            _isLoaded = true;
+            _isDirty = false;
+
+            _sapi?.Logger?.Error("[ArcanumLib] [ModDataStore] Failed to load {0}: {1}. The store runs on defaults and will not save; the stored data is kept and copied to {2}.",
+                StoreKey, reason, BackupKey);
+
+            try
+            {
+                saveGame.StoreData(BackupKey, storedBytes);
+            }
+            catch (Exception ex)
+            {
+                _sapi?.Logger?.Error("[ArcanumLib] [ModDataStore] Failed to write backup {0}: {1}", BackupKey, ex.Message);
+            }
         }
 
         /// <summary>
@@ -246,6 +324,17 @@ namespace ArcanumLib.Persistence
                 if (!_isLoaded)
                 {
                     LoadCore();
+                }
+
+                if (_loadFailed)
+                {
+                    if (!_saveBlockedLogged)
+                    {
+                        _saveBlockedLogged = true;
+                        _sapi?.Logger?.Error("[ArcanumLib] [ModDataStore] Not saving {0}: the stored data failed to load and is kept unchanged (backup at {1}).",
+                            StoreKey, BackupKey);
+                    }
+                    return;
                 }
 
                 var saveGame = _sapi?.WorldManager?.SaveGame;
@@ -265,7 +354,7 @@ namespace ArcanumLib.Persistence
                 }
                 catch (Exception ex)
                 {
-                    _sapi?.Logger?.Warning("[ArcanumLib] [ModDataStore] Failed to save {0}: {1}", StoreKey, ex.Message);
+                    _sapi?.Logger?.Error("[ArcanumLib] [ModDataStore] Failed to save {0}: {1}", StoreKey, ex.Message);
                 }
             }
             finally { _dataLock.ExitWriteLock(); }

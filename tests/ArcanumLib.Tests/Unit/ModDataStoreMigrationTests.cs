@@ -563,6 +563,6 @@ public class ModDataStoreMigrationTests
         store.Save();
 
         // Unmodified data must not overwrite the original disk data.
-        saveGame.DidNotReceive().StoreData(Arg.Any<string>(), Arg.Any<byte[]>());
+        saveGame.DidNotReceive().StoreData(storeKey, Arg.Any<byte[]>());
     }
 }

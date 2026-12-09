@@ -39,6 +39,13 @@ namespace ArcanumLib.Persistence
         bool IsDirty { get; }
 
         /// <summary>
+        /// Whether the last load failed (unparsable data, unsupported version, missing or failing migration).
+        /// While true, the live data holds defaults and <see cref="Save" /> does not overwrite the stored data.
+        /// A missing entry in the savegame is not a failure.
+        /// </summary>
+        bool LoadFailed => false;
+
+        /// <summary>
         /// Loads the data from the current savegame, applying migrations if needed.
         /// </summary>
         void Load();

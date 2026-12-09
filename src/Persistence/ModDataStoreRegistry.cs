@@ -53,7 +53,8 @@ namespace ArcanumLib.Persistence
         }
 
         /// <summary>
-        /// Loads all registered stores from the current savegame.
+        /// Loads all registered stores from the current savegame. Stores already loaded from
+        /// that savegame are skipped so unsaved in-memory changes survive repeated lifecycle events.
         /// </summary>
         internal void LoadAll(ICoreServerAPI? sapi)
         {
@@ -61,11 +62,14 @@ namespace ArcanumLib.Persistence
             {
                 try
                 {
-                    store.Load();
+                    if (store is ISaveGameBoundStore bound)
+                        bound.EnsureLoadedForCurrentSaveGame();
+                    else
+                        store.Load();
                 }
                 catch (Exception ex)
                 {
-                    sapi?.Logger?.Warning("[ArcanumLib] [ModDataStore] LoadAll failed for {0}: {1}", store.StoreKey, ex.Message);
+                    sapi?.Logger?.Error("[ArcanumLib] [ModDataStore] LoadAll failed for {0}: {1}", store.StoreKey, ex.Message);
                 }
             }
         }
@@ -83,7 +87,7 @@ namespace ArcanumLib.Persistence
                 }
                 catch (Exception ex)
                 {
-                    sapi?.Logger?.Warning("[ArcanumLib] [ModDataStore] SaveAll failed for {0}: {1}", store.StoreKey, ex.Message);
+                    sapi?.Logger?.Error("[ArcanumLib] [ModDataStore] SaveAll failed for {0}: {1}", store.StoreKey, ex.Message);
                 }
             }
         }

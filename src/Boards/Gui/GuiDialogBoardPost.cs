@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using ArcanumLib.Gui.Controls;
@@ -272,6 +273,12 @@ namespace ArcanumLib.Boards.Gui
         private double? expireDays;
         private string? pickedCode;
         private string? pickedName;
+        private string? pickedShown;
+
+        // Name → code lookup over every collectible, built once per world and language on the first name lookup.
+        private static BoardTargetNames? nameIndex;
+        private static object? nameIndexWorld;
+        private static string? nameIndexLocale;
 
         private static bool MissingTargets(BoardGoalInfo goal) => goal.Targets.Count == 0 && goal.EmptyTargetsHint != null;
 
@@ -283,6 +290,7 @@ namespace ArcanumLib.Boards.Gui
             goalChanged = true;
             pickedCode = null;
             pickedName = null;
+            pickedShown = null;
             Compose();
         }
 
@@ -310,16 +318,19 @@ namespace ArcanumLib.Boards.Gui
             pickedCode = stack.Collectible.Code.ToString();
             pickedName = stack.GetName();
             TargetInput?.SetValue(pickedName);
+            pickedShown = TargetInput?.GetText();
             UpdateTargetInfo();
             return true;
         }
 
         private void OnTargetTyped(string text)
         {
-            if (pickedCode != null && text != pickedName)
+            // The field may rewrite the picked name (markup, spacing); only a different text drops the pick.
+            if (pickedCode != null && !BoardTargetNames.SameName(text, pickedName) && !BoardTargetNames.SameName(text, pickedShown))
             {
                 pickedCode = null;
                 pickedName = null;
+                pickedShown = null;
             }
             UpdateTargetInfo();
         }
@@ -347,15 +358,32 @@ namespace ArcanumLib.Boards.Gui
                 return capi.World.GetItem(loc) != null || capi.World.GetBlock(loc) != null ? loc.ToString() : null;
             }
             if (!resolveName) return null;
-            foreach (var obj in capi.World.Collectibles)
+            return NameIndex().Find(text);
+        }
+
+        private BoardTargetNames NameIndex()
+        {
+            var world = capi.World;
+            string locale = Lang.CurrentLocale;
+            if (nameIndex == null || !ReferenceEquals(nameIndexWorld, world) || nameIndexLocale != locale)
+            {
+                nameIndex = new BoardTargetNames(() => CollectibleNames(world));
+                nameIndexWorld = world;
+                nameIndexLocale = locale;
+            }
+            return nameIndex;
+        }
+
+        private static IEnumerable<KeyValuePair<string, string>> CollectibleNames(IWorldAccessor world)
+        {
+            foreach (var obj in world.Collectibles)
             {
                 if (obj?.Code == null) continue;
                 string name;
                 try { name = new ItemStack(obj).GetName(); }
                 catch { continue; }
-                if (string.Equals(name, text, StringComparison.OrdinalIgnoreCase)) return obj.Code.ToString();
+                yield return new KeyValuePair<string, string>(name, obj.Code.ToString());
             }
-            return null;
         }
 
         private static string DaysText(double days) => days == Math.Floor(days)

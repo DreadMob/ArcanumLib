@@ -40,7 +40,8 @@ namespace ArcanumLib.Boards
 
         /// <summary>
         /// Moves every stack of the inventory into the contract's escrow and lists them (summed per code) in
-        /// <see cref="BoardContract.Rewards" />. Returns false when nothing could be taken.
+        /// <see cref="BoardContract.Rewards" />. Returns false when nothing could be taken. When the contract already
+        /// holds an escrow, the new stacks are added to it and their amounts to the listed rewards.
         /// </summary>
         public bool Deposit(BoardContract contract, IInventory? inv)
         {
@@ -79,12 +80,24 @@ namespace ArcanumLib.Boards
 
                 if (stacks.Count == 0) return false;
 
-                board.State.EscrowStacksByContract[contract.Id] = stacks;
-
                 contract.Rewards ??= new List<BoardRewardEntry>();
-                contract.Rewards.RemoveAll(r => !string.IsNullOrEmpty(r.ItemCode));
-                foreach (var code in order)
-                    contract.Rewards.Add(new BoardRewardEntry { ItemCode = code, ItemAmount = aggregated[code] });
+                if (board.State.EscrowStacksByContract.TryGetValue(contract.Id, out var existing) && existing != null)
+                {
+                    existing.AddRange(stacks);
+                    foreach (var code in order)
+                    {
+                        var entry = contract.Rewards.Find(r => string.Equals(r.ItemCode, code, StringComparison.OrdinalIgnoreCase));
+                        if (entry != null) entry.ItemAmount += aggregated[code];
+                        else contract.Rewards.Add(new BoardRewardEntry { ItemCode = code, ItemAmount = aggregated[code] });
+                    }
+                }
+                else
+                {
+                    board.State.EscrowStacksByContract[contract.Id] = stacks;
+                    contract.Rewards.RemoveAll(r => !string.IsNullOrEmpty(r.ItemCode));
+                    foreach (var code in order)
+                        contract.Rewards.Add(new BoardRewardEntry { ItemCode = code, ItemAmount = aggregated[code] });
+                }
 
                 foreach (var slot in inv)
                 {
@@ -102,36 +115,71 @@ namespace ArcanumLib.Boards
             }
         }
 
-        /// <summary>Gives the escrowed stacks to the claimer.</summary>
+        /// <summary>
+        /// Gives the escrowed stacks to the claimer. A stack that cannot be read right now (for example its mod is
+        /// missing) is kept for the claimer and handed out by <see cref="ContractBoard.DeliverPendingReturns" /> once it
+        /// resolves; on a board whose state has no pending returns it stays in the escrow.
+        /// </summary>
         public void Payout(BoardContract contract, IServerPlayer player)
         {
             if (!board.State.EscrowStacksByContract.TryGetValue(contract.Id, out var stacks)) return;
-            board.State.EscrowStacksByContract.Remove(contract.Id);
-
-            foreach (var bytes in stacks)
+            Deliver(contract, stacks, bytes =>
             {
                 var stack = board.DeserializeStack(bytes);
-                if (stack != null) player.TryGiveOrDrop(stack);
-            }
+                if (stack != null)
+                {
+                    player.TryGiveOrDrop(stack);
+                    return true;
+                }
+                return board.KeepPending(player.PlayerUID, bytes);
+            });
         }
 
-        /// <summary>Returns the escrowed stacks to the author (or the offline refund sink).</summary>
+        /// <summary>
+        /// Returns the escrowed stacks to the author (or the offline refund sink). A stack that cannot be read right now
+        /// goes to the offline refund sink as well, so it is handed out once it resolves.
+        /// </summary>
         public void Refund(BoardContract contract)
         {
             if (!board.State.EscrowStacksByContract.TryGetValue(contract.Id, out var stacks)) return;
-            board.State.EscrowStacksByContract.Remove(contract.Id);
 
             var author = contract.AuthorUid != null ? board.FindOnline(contract.AuthorUid) : null;
-            foreach (var bytes in stacks)
+            Deliver(contract, stacks, bytes =>
             {
-                if (author != null)
+                var stack = author != null ? board.DeserializeStack(bytes) : null;
+                if (stack != null) author!.TryGiveOrDrop(stack);
+                else board.ReturnOffline(contract, bytes);
+                return true;
+            });
+        }
+
+        /// <summary>
+        /// Hands out the stacks one by one; the escrow entry keeps every stack not handed over (also when a delivery
+        /// throws) and is removed once it is empty.
+        /// </summary>
+        private void Deliver(BoardContract contract, List<byte[]> stacks, System.Func<byte[], bool> handOver)
+        {
+            var kept = new List<byte[]>();
+            int i = 0;
+            try
+            {
+                for (; i < stacks.Count; i++)
                 {
-                    var stack = board.DeserializeStack(bytes);
-                    if (stack != null) author.TryGiveOrDrop(stack);
+                    if (!handOver(stacks[i])) kept.Add(stacks[i]);
+                }
+            }
+            finally
+            {
+                for (int j = i; j < stacks.Count; j++) kept.Add(stacks[j]);
+                if (kept.Count == 0)
+                {
+                    board.State.EscrowStacksByContract.Remove(contract.Id);
                 }
                 else
                 {
-                    board.ReturnOffline(contract, bytes);
+                    board.State.EscrowStacksByContract[contract.Id] = kept;
+                    board.Sapi.Logger.Error("[Boards] {0} escrowed stack(s) of contract {1} on {2} could not be handed out and stay in escrow.",
+                        kept.Count, contract.Id, board.Key);
                 }
             }
         }

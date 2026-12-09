@@ -28,6 +28,10 @@ namespace ArcanumLib.Boards
             public ContractBoard Board = null!;
             public string SaveKey = "";
             public string TitleKey = "";
+
+            /// <summary>The stored state could not be read; the board runs empty and is never written back.</summary>
+            public bool LoadFailed;
+            public bool SaveBlockedLogged;
         }
 
         private ICoreServerAPI? sapi;
@@ -40,6 +44,11 @@ namespace ArcanumLib.Boards
         private readonly Dictionary<string, string> openPostBoards = new(StringComparer.OrdinalIgnoreCase);
         private bool loaded;
         private long tickId;
+
+        public BoardRegistry() { }
+
+        /// <summary>Creates a registry bound to a server API without starting the mod system (tests).</summary>
+        internal BoardRegistry(ICoreServerAPI api) { sapi = api; }
 
         public override double ExecuteOrder() => 0.2;
         public override bool ShouldLoad(EnumAppSide forSide) => true;
@@ -112,33 +121,61 @@ namespace ArcanumLib.Boards
             return true;
         }
 
-        private void OnSaveGameLoaded()
+        internal void OnSaveGameLoaded()
         {
             loaded = true;
             foreach (var entry in owned.Values) Load(entry);
         }
 
+        /// <summary>Whether the stored state of an owned board failed to load (the board is then never saved).</summary>
+        internal bool HasLoadFailed(string key) => owned.TryGetValue(key, out var entry) && entry.LoadFailed;
+
         private void Load(OwnedBoard entry)
         {
             BoardState? state = null;
+            entry.LoadFailed = false;
+            entry.SaveBlockedLogged = false;
             try
             {
                 state = sapi!.WorldManager.SaveGame.GetData<BoardState>(entry.SaveKey);
             }
             catch (Exception ex)
             {
-                sapi!.Logger.Error("[Boards] Failed to read board {0} ({1}); starting empty.", entry.Board.Key, ex.Message);
+                entry.LoadFailed = true;
+                string backupKey = entry.SaveKey + ".loadfailed";
+                sapi!.Logger.Error("[Boards] Failed to read board {0} ({1}); it runs empty and is not saved, the stored state is kept and copied to {2}.",
+                    entry.Board.Key, ex.Message, backupKey);
+                try
+                {
+                    var raw = sapi.WorldManager.SaveGame.GetData(entry.SaveKey);
+                    if (raw != null && raw.Length > 0) sapi.WorldManager.SaveGame.StoreData(backupKey, raw);
+                }
+                catch (Exception backupEx)
+                {
+                    sapi.Logger.Error("[Boards] Failed to back up board {0}: {1}", entry.Board.Key, backupEx.Message);
+                }
             }
             state ??= new BoardState { BoardKey = entry.Board.Key };
             entry.Board.State = state.Normalize();
             entry.Board.ReattachClaimed();
         }
 
-        private void SaveOwned()
+        internal void SaveOwned()
         {
             if (sapi == null || !loaded) return;
             foreach (var entry in owned.Values)
+            {
+                if (entry.LoadFailed)
+                {
+                    if (!entry.SaveBlockedLogged)
+                    {
+                        entry.SaveBlockedLogged = true;
+                        sapi.Logger.Error("[Boards] Not saving board {0}: its stored state failed to load and is kept unchanged.", entry.Board.Key);
+                    }
+                    continue;
+                }
                 sapi.WorldManager.SaveGame.StoreData(entry.SaveKey, (BoardState)entry.Board.State);
+            }
         }
 
         private void OnPlayerJoin(IServerPlayer player)

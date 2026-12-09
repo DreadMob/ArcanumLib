@@ -129,13 +129,28 @@ namespace ArcanumLib.Boards
             Sapi.Logger.Error("[Boards] Board {0} has no offline refund sink; an escrowed stack of contract {1} could not be returned.", Key, contract.Id);
         }
 
+        /// <summary>Keeps a stack for a player in the board's pending returns; false when the state has none.</summary>
+        internal bool KeepPending(string playerUid, byte[] bytes)
+        {
+            if (state is not BoardState own) return false;
+            if (!own.PendingReturnsByUid.TryGetValue(playerUid, out var list))
+                own.PendingReturnsByUid[playerUid] = list = new List<byte[]>();
+            list.Add(bytes);
+            return true;
+        }
+
         internal ItemStack? DeserializeStack(byte[]? bytes)
         {
             if (bytes == null || bytes.Length == 0) return null;
             try
             {
                 var stack = new ItemStack(bytes);
-                stack.ResolveBlockOrItem(Sapi.World);
+                if (!stack.ResolveBlockOrItem(Sapi.World) || stack.Collectible == null)
+                {
+                    Sapi.Logger.Warning("[Boards] An escrowed stack on {0} does not resolve (class {1}, id {2}); it is kept until it does.",
+                        Key, stack.Class, stack.Id);
+                    return null;
+                }
                 return stack;
             }
             catch (Exception ex)
@@ -198,35 +213,46 @@ namespace ArcanumLib.Boards
         /// <param name="rewards">Amounts for the board's <see cref="IBoardPostableReward" />s (the post window's fields).</param>
         public string? Post(IServerPlayer author, BoardContract draft, IInventory? escrowInv, double expireInDays = 0, BoardPostCheck check = BoardPostCheck.Full,
             IReadOnlyList<BoardRewardFieldValue>? rewards = null)
+            => PostCore(author, author?.PlayerUID, author?.PlayerName, draft, escrowInv, expireInDays, check, rewards);
+
+        /// <summary>
+        /// <see cref="Post" /> with the author's identity given apart from the player object (which goals, reward
+        /// sources and listeners receive as is).
+        /// </summary>
+        internal string? PostCore(IServerPlayer? author, string? authorUid, string? authorName, BoardContract draft, IInventory? escrowInv,
+            double expireInDays, BoardPostCheck check, IReadOnlyList<BoardRewardFieldValue>? rewards)
         {
             var reserved = new List<IBoardPostableReward>();
+            bool added = false, committed = false, hadLastPost = false;
+            double lastPost = 0;
             var toReserve = (rewards ?? Array.Empty<BoardRewardFieldValue>())
                 .Where(v => v != null && v.Amount > 0)
                 .Select(v => (value: v, source: RewardSources.OfType<IBoardPostableReward>().FirstOrDefault(s => s.Id == v.Source)))
                 .ToList();
             try
             {
+                string uid = authorUid ?? throw new ArgumentNullException(nameof(author));
                 string? error = null;
                 if (toReserve.Any(r => r.source == null)) return LangKey("error-reward");
                 if (check == BoardPostCheck.Full)
                 {
                     error = Options.ValidatePost != null
-                        ? Options.ValidatePost(author, draft, escrowInv)
-                        : ValidateByRules(author, draft, escrowInv, hasOtherReward: toReserve.Count > 0);
+                        ? Options.ValidatePost(author!, draft, escrowInv)
+                        : ValidateByRules(author!, draft, escrowInv, hasOtherReward: toReserve.Count > 0);
                     if (error != null) return error;
                 }
 
                 var goal = GetGoal(draft.Kind);
                 if (goal == null) return LangKey("error-kind-not-allowed");
 
-                error = goal.ValidatePost(this, author, draft);
+                error = goal.ValidatePost(this, author!, draft);
                 if (error != null) return error;
 
                 draft.Id = Guid.NewGuid().ToString("N");
                 draft.BoardKey = string.IsNullOrEmpty(draft.BoardKey) ? Key : draft.BoardKey;
                 draft.Source = BoardSources.Player;
-                draft.AuthorUid = author.PlayerUID;
-                draft.AuthorName = author.PlayerName;
+                draft.AuthorUid = uid;
+                draft.AuthorName = authorName;
                 draft.CreatedTotalDays = Sapi.World.Calendar.TotalDays;
                 draft.State = BoardStates.Open;
                 draft.ClaimedByUid = null;
@@ -235,7 +261,7 @@ namespace ArcanumLib.Boards
 
                 foreach (var (value, source) in toReserve)
                 {
-                    error = source!.Reserve(this, author, draft, value.Choice, value.Amount);
+                    error = source!.Reserve(this, author!, draft, value.Choice, value.Amount);
                     if (error != null)
                     {
                         foreach (var done in reserved) done.Release(this, draft);
@@ -250,23 +276,53 @@ namespace ArcanumLib.Boards
                     return LangKey("error-escrow-empty");
 
                 state.Contracts.Add(draft);
+                added = true;
+                hadLastPost = state.LastPostTotalDays.TryGetValue(uid, out lastPost);
                 if (goal.CountsForPostCooldown)
-                    state.LastPostTotalDays[author.PlayerUID] = draft.CreatedTotalDays;
+                    state.LastPostTotalDays[uid] = draft.CreatedTotalDays;
 
-                goal.OnPosted(this, author, draft);
+                goal.OnPosted(this, author!, draft);
+                committed = true;
                 Posted?.Invoke(new BoardContractEvent(this, draft, author) { EscrowSummary = escrowSummary });
                 NotifyChanged();
                 return null;
             }
+            catch (Exception ex) when (committed)
+            {
+                // The contract is on the board; a failing listener does not undo the post.
+                Sapi.Logger.Error("[Boards] A listener of the post on {0} failed: {1}", Key, ex);
+                return null;
+            }
             catch (Exception ex)
             {
+                if (added) RollBackPost(author, authorUid!, draft, hadLastPost, lastPost);
                 foreach (var done in reserved)
                 {
                     try { done.Release(this, draft); }
                     catch (Exception releaseEx) { Sapi.Logger.Error("[Boards] Release after a failed post on {0}: {1}", Key, releaseEx); }
                 }
-                Sapi.Logger.Error("[Boards] Post on {0} failed for player {1}: {2}", Key, author?.PlayerName, ex);
+                Sapi.Logger.Error("[Boards] Post on {0} failed for player {1}: {2}", Key, authorName, ex);
                 return LangKey("error-failed");
+            }
+        }
+
+        /// <summary>Takes a contract whose post failed after it was added back off the board and returns its escrow.</summary>
+        private void RollBackPost(IServerPlayer? author, string authorUid, BoardContract draft, bool hadLastPost, double lastPost)
+        {
+            try
+            {
+                state.Contracts.Remove(draft);
+                if (hadLastPost) state.LastPostTotalDays[authorUid] = lastPost;
+                else state.LastPostTotalDays.Remove(authorUid);
+                if (Escrow.Holds(draft))
+                {
+                    if (author != null) Escrow.Payout(draft, author);
+                    else Escrow.Refund(draft);
+                }
+            }
+            catch (Exception ex)
+            {
+                Sapi.Logger.Error("[Boards] Rolling back the failed post {0} on {1} failed: {2}", draft.Id, Key, ex);
             }
         }
 
@@ -609,12 +665,14 @@ namespace ArcanumLib.Boards
             {
                 if (contract.PendingItemStackBytes != null)
                 {
+                    var kept = new List<byte[]>();
                     foreach (var bytes in contract.PendingItemStackBytes)
                     {
                         var stack = DeserializeStack(bytes);
                         if (stack != null) player.TryGiveOrDrop(stack);
+                        else if (!KeepPending(player.PlayerUID, bytes)) kept.Add(bytes);
                     }
-                    contract.PendingItemStackBytes = null;
+                    contract.PendingItemStackBytes = kept.Count > 0 ? kept : null;
                 }
             }
             else if (contract.Source == BoardSources.Player && contract.ClaimedByUid == player.PlayerUID)
@@ -717,7 +775,7 @@ namespace ArcanumLib.Boards
             var author = contract.AuthorUid != null ? FindOnline(contract.AuthorUid) : null;
             var stack = author != null ? DeserializeStack(bytes) : null;
             if (author != null && stack != null) author.TryGiveOrDrop(stack);
-            else if (author == null) ReturnOffline(contract, bytes);
+            else ReturnOffline(contract, bytes);
         }
 
         /// <summary>
@@ -755,14 +813,25 @@ namespace ArcanumLib.Boards
         {
             StartUnseenConfirms(player);
             if (state is not BoardState own || !own.PendingReturnsByUid.TryGetValue(player.PlayerUID, out var list)) return 0;
-            own.PendingReturnsByUid.Remove(player.PlayerUID);
             int given = 0;
-            foreach (var bytes in list)
+            var kept = new List<byte[]>();
+            int i = 0;
+            try
             {
-                var stack = DeserializeStack(bytes);
-                if (stack == null) continue;
-                player.TryGiveOrDrop(stack);
-                given++;
+                for (; i < list.Count; i++)
+                {
+                    var stack = DeserializeStack(list[i]);
+                    if (stack == null) { kept.Add(list[i]); continue; }
+                    player.TryGiveOrDrop(stack);
+                    given++;
+                }
+            }
+            finally
+            {
+                // Stacks that do not resolve yet (or were not reached) stay for the next join.
+                for (int j = i; j < list.Count; j++) kept.Add(list[j]);
+                if (kept.Count == 0) own.PendingReturnsByUid.Remove(player.PlayerUID);
+                else own.PendingReturnsByUid[player.PlayerUID] = kept;
             }
             return given;
         }

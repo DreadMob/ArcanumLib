@@ -115,4 +115,82 @@ public class ModConfigTests
 
         Assert.False(config.TryApplyJson("{\"Value\":-5,\"Name\":\"bad\"}"));
     }
+
+    [Fact]
+    public void Reload_FailingValidation_KeepsPreviousConfig()
+    {
+        var api = Substitute.For<ICoreAPI>();
+        api.LoadModConfig<TestConfig>("test.json").Returns(new TestConfig { Value = 42, Name = "live" });
+        var config = new ModConfig<TestConfig>(api, "test.json", c => c.Value >= 0);
+        config.Load();
+
+        api.LoadModConfig<TestConfig>("test.json").Returns(new TestConfig { Value = -1 });
+        var result = config.Reload();
+
+        Assert.Equal(ConfigResultKind.ValidationFailed, result.Kind);
+        Assert.False(result.IsSuccess);
+        Assert.Equal(42, config.Current.Value);
+        Assert.Equal("live", config.Current.Name);
+    }
+
+    [Fact]
+    public void Reload_ParseError_KeepsPreviousConfig()
+    {
+        var api = Substitute.For<ICoreAPI>();
+        api.LoadModConfig<TestConfig>("test.json").Returns(new TestConfig { Value = 7 });
+        var config = new ModConfig<TestConfig>(api, "test.json");
+        config.Load();
+
+        api.LoadModConfig<TestConfig>("test.json").Returns(_ => throw new Newtonsoft.Json.JsonReaderException("bad"));
+        var result = config.Reload();
+
+        Assert.Equal(ConfigResultKind.ParseFailed, result.Kind);
+        Assert.Equal(7, config.Current.Value);
+    }
+
+    [Fact]
+    public void Save_AfterFailedLoad_BacksUpTheBrokenFileFirst()
+    {
+        var api = Substitute.For<ICoreAPI>();
+        api.LoadModConfig<TestConfig>("test.json").Returns(new TestConfig { Value = -1 });
+        var raw = new Vintagestory.API.Datastructures.JsonObject(Newtonsoft.Json.Linq.JObject.Parse("{\"Value\":-1}"));
+        api.LoadModConfig("test.json").Returns(raw);
+        var config = new ModConfig<TestConfig>(api, "test.json", c => c.Value >= 0);
+
+        config.Load();
+        Assert.Equal(0, config.Current.Value);
+        var result = config.Save();
+
+        Assert.Equal(ConfigResultKind.Success, result.Kind);
+        Received.InOrder(() =>
+        {
+            api.StoreModConfig(raw, "test.broken.json");
+            api.StoreModConfig(Arg.Any<Vintagestory.API.Datastructures.JsonObject>(), "test.json");
+        });
+
+        config.Save();
+        api.Received(1).StoreModConfig(Arg.Any<Vintagestory.API.Datastructures.JsonObject>(), "test.broken.json");
+    }
+
+    [Fact]
+    public void Save_AfterSuccessfulLoad_DoesNotWriteBackup()
+    {
+        var api = Substitute.For<ICoreAPI>();
+        api.LoadModConfig<TestConfig>("test.json").Returns(new TestConfig { Value = 3 });
+        var config = new ModConfig<TestConfig>(api, "test.json");
+
+        config.Load();
+        config.Save();
+
+        api.DidNotReceive().StoreModConfig(Arg.Any<Vintagestory.API.Datastructures.JsonObject>(), "test.broken.json");
+    }
+
+    [Theory]
+    [InlineData("test.json", "test.broken.json")]
+    [InlineData("mymod/server.json", "mymod/server.broken.json")]
+    [InlineData("noext", "noext.broken.json")]
+    public void BrokenFilename_InsertsBrokenBeforeExtension(string name, string expected)
+    {
+        Assert.Equal(expected, ModConfig<TestConfig>.BrokenFilenameFor(name));
+    }
 }
