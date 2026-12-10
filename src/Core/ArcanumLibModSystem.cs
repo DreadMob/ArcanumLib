@@ -171,9 +171,20 @@ public class ArcanumLibModSystem : ModSystem
         _runtime!.Services.Register(eventBus, scope);
         _runtime!.Services.Register<IEventBusService>(eventBus, scope);
 
-        var deferred = new DeferredWorkService();
+        var deferred = SharedDeferredWorkService(_runtime!.Services, scope);
         _runtime!.Services.Register(deferred, scope);
         _runtime!.Services.Register<IDeferredWorkService>(deferred, scope);
+    }
+
+    /// <summary>
+    /// One deferred-work service per runtime: it keeps a client and a server scheduler and routes calls by the
+    /// calling thread, so in singleplayer the side that starts second reuses the first side's instance. Scoped and
+    /// unscoped lookups then reach the same service from either side.
+    /// </summary>
+    internal static DeferredWorkService SharedDeferredWorkService(ArcanumServiceRegistry registry, ArcanumServiceScope scope)
+    {
+        var other = scope == ArcanumServiceScope.Client ? ArcanumServiceScope.Server : ArcanumServiceScope.Client;
+        return registry.Get<DeferredWorkService>(other) ?? new DeferredWorkService();
     }
 
     private static void WireStaticLogSink(ICoreAPI api)

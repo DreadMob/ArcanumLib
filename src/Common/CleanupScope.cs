@@ -107,9 +107,8 @@ namespace ArcanumLib.Common
             {
                 try
                 {
-                    // The scope's own side: in singleplayer both sides run a deferred-work service.
-                    var deferred = (_api != null ? ArcanumServices.Get<IDeferredWorkService>(ArcanumServices.ScopeFor(_api)) : null)
-                        ?? ArcanumServices.Get<IDeferredWorkService>();
+                    // The scope's own side: in singleplayer both sides share one runtime.
+                    var deferred = ArcanumServices.GetFor<IDeferredWorkService>(_api);
                     deferred?.Cancel(_deferredKeys[i]);
                 }
                 catch (Exception ex)

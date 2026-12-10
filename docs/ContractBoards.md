@@ -25,6 +25,13 @@ Events: `Posted`, `Accepted`, `Abandoned`, `Completed` (also after an accepted s
 
 A refund for an offline author goes to `BoardOptions.OfflineRefund`; boards created by the registry keep it and hand it out when the author joins.
 
+### Escrow and failures
+
+- A stack leaves the escrow only once it is handed over. A stack that does not resolve (its mod is missing) stays: for the claimer it goes to the board's pending returns (given on join once it resolves), for the author to the offline refund; on a board without pending returns it stays in the escrow. A delivery that throws keeps every stack not yet handed over, and the error is logged.
+- Escrowing into a contract that already holds an escrow adds the stacks and their amounts to the listed rewards instead of replacing them.
+- A post that fails after the contract was added (a goal's `OnPosted`, a reward reservation) is rolled back: the contract leaves the board, the author's post cooldown is restored and the escrow goes back. A `Posted` listener that throws after the post is committed is logged and does not undo it.
+- A registry board whose stored state fails to load runs empty and is never saved, so the stored state stays as it was; a copy is written to `<save key>.loadfailed`.
+
 ## Creating a board
 
 ```csharp

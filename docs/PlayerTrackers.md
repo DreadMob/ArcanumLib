@@ -39,6 +39,7 @@ PlayerZoneTracker.Unregister("arena-1");
 ```
 
 - Shapes: `SphereZoneShape { Center, Radius, Dimension }`, `BoxZoneShape { Min, Max, Dimension }`, or your own `IZoneShape` (`Contains`, `DistanceTo`, `GetChunkKeys`).
+- Outside the main dimension, shape coordinates may be dimension-local (`BlockPos.Y`) or internal (`BlockPos.ToVec3d()`, Y plus the dimension offset); a player of that dimension is tested in both.
 - Global events `PlayerEntered` / `PlayerExited` (`zoneId`, player) fire for every zone; they are emptied when the server stops.
 - `TickIntervalMs` (default 1000) sets the update rate (read when the first zone is registered); `ForceUpdate()` runs one now.
 - The tick listener runs only while at least one zone is registered.

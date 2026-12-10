@@ -32,7 +32,7 @@ dw.Schedule("spawn-particles", () => SpawnParticles(pos), 250);
 
 ## Usage
 
-`DeferredWorkService` is registered in `ArcanumServices` by `ArcanumLibModSystem`, which starts client and server schedulers automatically.
+`DeferredWorkService` is registered in `ArcanumServices` by `ArcanumLibModSystem`; `ArcanumPerformanceModSystem` starts the scheduler of each side on that side and stops only that side's scheduler when the side shuts down.
 
 The `IDeferredWorkService` instance methods (`Schedule`, `Coalesce`, etc.) pick the right side automatically based on the calling thread. The `Client` and `Server` properties are `IDeferredWork` facades for code that runs on a known side:
 
@@ -100,5 +100,6 @@ if (dw.IsPending("rebuild-mesh"))
 - `IsEnabled` defaults to `true`. If it is `false` or the world is not loaded, scheduled work executes immediately.
 - Exceptions in deferred and end-of-tick tasks are logged and do not stop the tick loop.
 - `AtEndOfTick` actions are capped at 100 per tick to avoid infinite cascading.
-- Client and server schedulers are independent. In singleplayer, each side gets its own task queue.
+- Client and server schedulers are independent, each with its own task queue. One service instance serves both sides of a runtime: in singleplayer the `Client` and `Server` scopes hold the same `DeferredWorkService`, so scoped and unscoped lookups reach it from either side and calls go to the scheduler of the calling thread.
+- `Stop(EnumAppSide side)` stops one side's scheduler; `Stop()` stops both.
 - The service is registered in `ArcanumServices` by `ArcanumLibModSystem` during startup and disposed on world unload.

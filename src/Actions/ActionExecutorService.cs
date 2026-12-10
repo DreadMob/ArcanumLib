@@ -37,7 +37,7 @@ public interface IActionExecutorService
     long GetRemainingCooldown(long playerEntityId, string actionId);
 
     /// <summary>
-    /// Clears all cooldowns for the given player. Call on disconnect.
+    /// Clears all cooldowns for the player whose entity has <paramref name="playerEntityId" />.
     /// </summary>
     /// <param name="playerEntityId">The player entity id value.</param>
     void ClearCooldowns(long playerEntityId);
@@ -53,11 +53,16 @@ public interface IActionExecutorService
 /// Tracks per-player, per-action cooldowns and delegates execution to
 /// <see cref="IActionRegistryService" />.
 /// </summary>
+/// <remarks>
+/// Cooldowns belong to the player (keyed by <see cref="IPlayer.PlayerUID" />), so they survive a reconnect and a new
+/// player entity. Methods that take an entity id resolve it to the player that last acted with that entity.
+/// </remarks>
 public sealed class ActionExecutorService : IActionExecutorService
 {
     private readonly ICoreServerAPI? _sapi;
     private readonly IActionRegistryService _registry;
-    private readonly Dictionary<long, Dictionary<string, long>> _cooldowns = new();
+    private readonly Dictionary<string, Dictionary<string, long>> _cooldowns = new(StringComparer.Ordinal);
+    private readonly Dictionary<long, string> _uidByEntityId = new();
     private readonly object _syncLock = new();
 
     /// <summary>
@@ -104,12 +109,11 @@ public sealed class ActionExecutorService : IActionExecutorService
         // Cooldown check.
         if (descriptor.CooldownMs > 0 && context.PlayerEntity != null)
         {
-            long entityId = context.PlayerEntity.EntityId;
             long now = context.Sapi.World.ElapsedMilliseconds;
 
             lock (_syncLock)
             {
-                if (_cooldowns.TryGetValue(entityId, out var byAction)
+                if (_cooldowns.TryGetValue(ActorKeyLocked(context), out var byAction)
                     && byAction.TryGetValue(descriptor.Id, out var until)
                     && now < until)
                 {
@@ -133,16 +137,16 @@ public sealed class ActionExecutorService : IActionExecutorService
         // Record cooldown on success.
         if (result.IsSuccess && descriptor.CooldownMs > 0 && context.PlayerEntity != null)
         {
-            long entityId = context.PlayerEntity.EntityId;
             long now = context.Sapi.World.ElapsedMilliseconds;
             long until = now + descriptor.CooldownMs;
 
             lock (_syncLock)
             {
-                if (!_cooldowns.TryGetValue(entityId, out var byAction))
+                string key = ActorKeyLocked(context);
+                if (!_cooldowns.TryGetValue(key, out var byAction))
                 {
                     byAction = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-                    _cooldowns[entityId] = byAction;
+                    _cooldowns[key] = byAction;
                 }
                 byAction[descriptor.Id] = until;
             }
@@ -168,9 +172,28 @@ public sealed class ActionExecutorService : IActionExecutorService
         long now = sapi.World.ElapsedMilliseconds;
         lock (_syncLock)
         {
-            if (!_cooldowns.TryGetValue(playerEntityId, out var byAction)) return 0;
-            if (!byAction.TryGetValue(actionId, out var until)) return 0;
-            return Math.Max(0, until - now);
+            return RemainingLocked(EntityKeyLocked(playerEntityId), actionId, now);
+        }
+    }
+
+    /// <summary>
+    /// Returns the remaining cooldown in milliseconds for the player with <paramref name="playerUid" /> and the action,
+    /// using the provided server API's world time.
+    /// </summary>
+    /// <param name="playerUid">The player's UID.</param>
+    /// <param name="actionId">The action id value.</param>
+    /// <param name="sapi">The server API instance.</param>
+    /// <returns>The remaining cooldown, or 0 when the action is not on cooldown.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="sapi" /> is <see langword="null" />.</exception>
+    public long GetRemainingCooldown(string playerUid, string actionId, ICoreServerAPI sapi)
+    {
+        if (sapi == null) throw new ArgumentNullException(nameof(sapi));
+        if (string.IsNullOrEmpty(playerUid) || string.IsNullOrWhiteSpace(actionId)) return 0;
+
+        long now = sapi.World.ElapsedMilliseconds;
+        lock (_syncLock)
+        {
+            return RemainingLocked(UidKey(playerUid), actionId, now);
         }
     }
 
@@ -193,16 +216,80 @@ public sealed class ActionExecutorService : IActionExecutorService
     }
 
     /// <summary>
-    /// Clears all cooldowns for the given player. Call on disconnect.
+    /// Clears all cooldowns for the player whose entity has <paramref name="playerEntityId" />.
     /// </summary>
     /// <param name="playerEntityId">The player entity id value.</param>
     public void ClearCooldowns(long playerEntityId)
     {
         lock (_syncLock)
         {
-            _cooldowns.Remove(playerEntityId);
+            _cooldowns.Remove(EntityKeyLocked(playerEntityId));
+            _cooldowns.Remove(EntityIdKey(playerEntityId));
+            _uidByEntityId.Remove(playerEntityId);
         }
     }
+
+    /// <summary>
+    /// Clears all cooldowns for the player with <paramref name="playerUid" />.
+    /// </summary>
+    /// <param name="playerUid">The player's UID.</param>
+    public void ClearCooldowns(string playerUid)
+    {
+        if (string.IsNullOrEmpty(playerUid)) return;
+        lock (_syncLock)
+        {
+            _cooldowns.Remove(UidKey(playerUid));
+        }
+    }
+
+    /// <summary>
+    /// Drops the entity-to-player mapping of a disconnecting player and the player's expired cooldowns.
+    /// Active cooldowns stay, so reconnecting does not reset them.
+    /// </summary>
+    internal void ForgetEntity(long playerEntityId, long now)
+    {
+        lock (_syncLock)
+        {
+            string key = EntityKeyLocked(playerEntityId);
+            _uidByEntityId.Remove(playerEntityId);
+            if (!_cooldowns.TryGetValue(key, out var byAction)) return;
+
+            List<string>? expired = null;
+            foreach (var kvp in byAction)
+            {
+                if (kvp.Value <= now) (expired ??= new List<string>()).Add(kvp.Key);
+            }
+            if (expired != null)
+            {
+                foreach (var actionId in expired) byAction.Remove(actionId);
+            }
+            if (byAction.Count == 0) _cooldowns.Remove(key);
+        }
+    }
+
+    private string ActorKeyLocked(ActionContext context)
+    {
+        long entityId = context.PlayerEntity!.EntityId;
+        string? uid = context.Player?.PlayerUID;
+        if (string.IsNullOrEmpty(uid)) return EntityIdKey(entityId);
+
+        _uidByEntityId[entityId] = uid;
+        return UidKey(uid);
+    }
+
+    private string EntityKeyLocked(long entityId)
+        => _uidByEntityId.TryGetValue(entityId, out var uid) ? UidKey(uid) : EntityIdKey(entityId);
+
+    private long RemainingLocked(string key, string actionId, long now)
+    {
+        if (!_cooldowns.TryGetValue(key, out var byAction)) return 0;
+        if (!byAction.TryGetValue(actionId, out var until)) return 0;
+        return Math.Max(0, until - now);
+    }
+
+    private static string UidKey(string uid) => "uid:" + uid;
+
+    private static string EntityIdKey(long entityId) => "eid:" + entityId;
 
     /// <summary>
     /// Clears all cooldown state. Intended for world unload / test teardown.
@@ -212,6 +299,7 @@ public sealed class ActionExecutorService : IActionExecutorService
         lock (_syncLock)
         {
             _cooldowns.Clear();
+            _uidByEntityId.Clear();
         }
     }
 }

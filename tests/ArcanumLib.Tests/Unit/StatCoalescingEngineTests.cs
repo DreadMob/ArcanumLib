@@ -250,6 +250,75 @@ public class StatCoalescingEngineTests : IDisposable
         Assert.Equal(0.7, player.Stats.GetBlended("hungerrate"), 4);
     }
 
+    [Fact]
+    public void ForceFlush_CategoryWithAColon_IsAppliedUnchanged()
+    {
+        _engine.Start(_sapi);
+        var player = CreatePlayer(44);
+        _world.GetEntityById(44L).Returns(player);
+
+        _engine.QueueStatUpdate(_sapi, player, "walkspeed", 0.2f, "mymod:boots");
+        _engine.ForceFlush(_sapi, 44);
+
+        var stats = player.Stats.ToDictionary(kv => kv.Key, kv => kv.Value);
+        Assert.True(stats.TryGetValue("walkspeed", out var walkspeed), "missing stat walkspeed");
+        Assert.True(walkspeed!.ValuesByKey.ContainsKey("mymod:boots"));
+    }
+
+    [Fact]
+    public void ForceFlush_EmptyCategory_UsesTheDefaultCategory()
+    {
+        _engine.Start(_sapi);
+        var player = CreatePlayer(45);
+        _world.GetEntityById(45L).Returns(player);
+
+        _engine.QueueStatUpdate(_sapi, player, "walkspeed", 0.2f, "");
+        _engine.ForceFlush(_sapi, 45);
+
+        var stats = player.Stats.ToDictionary(kv => kv.Key, kv => kv.Value);
+        Assert.True(stats["walkspeed"].ValuesByKey.ContainsKey(_engine.DefaultCategory));
+    }
+
+    [Fact]
+    public void QueueDuringFlush_IsKeptForTheNextFlush()
+    {
+        _engine.Start(_sapi);
+        _engine.MarkDirtyAttributePath = "stats";
+        var player = CreatePlayer(46);
+        _world.GetEntityById(46L).Returns(player);
+        bool queued = false;
+        // A stat-sync listener reacting to the flush queues another update for the same player.
+        player.WatchedAttributes.RegisterModifiedListener("stats", () =>
+        {
+            if (queued) return;
+            queued = true;
+            _engine.QueueStatUpdate(_sapi, player, "hungerrate", -0.3f, "vsquestmod");
+        });
+
+        _engine.QueueStatUpdate(_sapi, player, "walkspeed", 0.2f, "vsquestmod");
+        _engine.ForceFlush(_sapi, 46);
+
+        Assert.True(queued);
+        Assert.True(_engine.HasPendingUpdates(46));
+        _engine.ForceFlush(_sapi, 46);
+        Assert.Equal(0.7, player.Stats.GetBlended("hungerrate"), 4);
+    }
+
+    [Fact]
+    public void PlayerDisconnect_AfterCoalescingWasDisabled_StillFlushesWhatWasQueued()
+    {
+        _engine.Start(_sapi);
+        var player = CreatePlayer(47);
+        _world.GetEntityById(47L).Returns(player);
+
+        _engine.QueueStatUpdate(_sapi, player, "hungerrate", -0.3f, "vsquestmod");
+        _engine.IsEnabled = false;
+        _engine.OnPlayerDisconnect(47);
+
+        Assert.False(_engine.HasPendingUpdates(47));
+        Assert.Equal(0.7, player.Stats.GetBlended("hungerrate"), 4);
+    }
+
     private static EntityPlayer CreatePlayer(long entityId)
     {
         var entity = Substitute.For<EntityPlayer>();

@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text;
 using ArcanumLib.Common;
 using Vintagestory.API.Util;
@@ -31,7 +32,9 @@ internal sealed class BlockEntityPacketTable<TPlayer> where TPlayer : class
         public required BlockEntityAction Action;
         public required int MinIntervalMs;
         public required Func<TPlayer, byte[]?, PacketDispatch> Run;
-        public long LastAt = long.MinValue / 2;
+        /// <summary>Per sender: one player's spam must not drop another player's packet. Weak, so a player that
+        /// left is not kept alive by a block entity.</summary>
+        public readonly ConditionalWeakTable<TPlayer, StrongBox<long>> LastAt = new();
     }
 
     private readonly Dictionary<int, ClientEntry> _fromClient = new();
@@ -104,8 +107,9 @@ internal sealed class BlockEntityPacketTable<TPlayer> where TPlayer : class
         if (entry.MinIntervalMs > 0)
         {
             long now = Clock();
-            if (now - entry.LastAt < entry.MinIntervalMs) return PacketDispatch.Dropped;   // GUI spam, not worth a log line
-            entry.LastAt = now;
+            var last = entry.LastAt.GetValue(player, _ => new StrongBox<long>(long.MinValue / 2));
+            if (now - last.Value < entry.MinIntervalMs) return PacketDispatch.Dropped;   // GUI spam, not worth a log line
+            last.Value = now;
         }
         return entry.Run(player, data);
     }

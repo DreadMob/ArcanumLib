@@ -128,7 +128,7 @@ public class ActionConditionTests
     [Fact]
     public void Evaluate_Permission_PlayerHasPrivilege_ReturnsTrue()
     {
-        var player = Substitute.For<IServerPlayer>();
+        var player = PlayerSubstitute.For<IServerPlayer>();
         player.HasPrivilege("build").Returns(true);
         var condition = new ActionCondition { Type = ActionConditionType.Permission, Value = "build" };
 
@@ -138,7 +138,7 @@ public class ActionConditionTests
     [Fact]
     public void Evaluate_Permission_MissingPrivilege_ReturnsFalse()
     {
-        var player = Substitute.For<IServerPlayer>();
+        var player = PlayerSubstitute.For<IServerPlayer>();
         player.HasPrivilege("build").Returns(false);
         var condition = new ActionCondition { Type = ActionConditionType.Permission, Value = "build" };
 

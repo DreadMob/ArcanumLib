@@ -12,7 +12,7 @@ The library's own `ModSystem`s. Vintage Story discovers them; a dependent mod wr
 
 | System | Side | Order | Does |
 |--------|------|-------|------|
-| `ArcanumLibModSystem` | both | -1000 | Joins the `ArcanumRuntime`, registers the APIs and the common services (`EventBusService`, `DeferredWorkService`, `EffectResistanceService`) per side, registers the block behavior `arcanumlib.FacePlayer`, the collectible behavior `ArcanumCullFaces` and (client) the entity renderer `ArcanumGlassShape`, applies the ground-pile and ground-storage cull patches, initialises `ImageIconCache` and the generic tab icons. |
+| `ArcanumLibModSystem` | both | -1000 | Joins the `ArcanumRuntime`, registers the APIs and the common services per side (`EventBusService`, `EffectResistanceService`; one `DeferredWorkService` shared by both sides of a singleplayer runtime), registers the block behavior `arcanumlib.FacePlayer`, the collectible behavior `ArcanumCullFaces` and (client) the entity renderer `ArcanumGlassShape`, applies the ground-pile and ground-storage cull patches, initialises `ImageIconCache` and the generic tab icons. |
 | `ArcanumPerformanceModSystem` | both | 0.1 | Server: `GameTimeScheduler`, `StatCoalescingEngine`. |
 | `MultiblockReach` | server | 0.1 | Widens vanilla multiblock fillers (see [Blocks](Blocks.md)). |
 | `PlayerTransferModSystem` | server | 0.15 | `/arcanum transfer` (see [Account transfer](PlayerTransfer.md)). |

@@ -4,7 +4,7 @@
 
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Game Version](https://img.shields.io/badge/Vintage%20Story-1.22.1+-green.svg)](https://www.vintagestory.at/)
-[![Version](https://img.shields.io/badge/Version-1.0.0--rc.13-orange.svg)](resources/modinfo.json)
+[![Version](https://img.shields.io/badge/Version-1.0.0--rc.17-orange.svg)](resources/modinfo.json)
 [![C#](https://img.shields.io/badge/C%23-.NET%2010-purple.svg)]()
 
 ---
@@ -259,7 +259,7 @@ Most subsystems publish themselves through `ArcanumServices`. The table below sh
 | `OnlinePlayerCache` | `IOnlinePlayerCache` | `OnlinePlayerCache` | `ArcanumServices.Get<IOnlinePlayerCache>(ArcanumServiceScope.Server)` |
 | `EventBus` | `IEventBusService` | `ArcanumLibModSystem` | `ArcanumServices.Get<IEventBusService>(scope)` — per side |
 | `CategorizedLogger` | `ICategorizedLogger` | `CategorizedLogger` (consumer calls `Init`) | `ArcanumServices.Get<ICategorizedLogger>()` or `CategorizedLogger.Instance` |
-| `DeferredWork` | `IDeferredWorkService` | `ArcanumLibModSystem` | `ArcanumServices.Get<IDeferredWorkService>(scope)` — per side |
+| `DeferredWork` | `IDeferredWorkService` | `ArcanumLibModSystem` | `ArcanumServices.Get<IDeferredWorkService>(scope)` — one instance for both sides, a scheduler per side |
 | `GameTimeScheduler` | `IGameTimeScheduler` | `ArcanumPerformanceModSystem` | `ArcanumServices.Get<IGameTimeScheduler>(ArcanumServiceScope.Server)` |
 | `StatCoalescingEngine` | `IStatCoalescingEngine` | `ArcanumPerformanceModSystem` | `ArcanumServices.Get<IStatCoalescingEngine>(ArcanumServiceScope.Server)` |
 | `StatusEffectService` | `IStatusEffectService` | `StatusEffectModSystem` | `ArcanumServices.Get<IStatusEffectService>(scope)` — per side |
@@ -271,7 +271,7 @@ Notes:
 - `PityTracker` is intentionally **not** owned by ArcanumLib. The library provides the implementation; the consuming mod decides the save key and publishes the instance. This avoids multiple mods fighting over the same global tracker.
 - `CategorizedLogger` is published by whichever mod calls `CategorizedLogger.Init(api, ...)`. ArcanumLib does not create one automatically.
 - `ArcanumLibModSystem` runs first (`ExecuteOrder = -1000`), the performance system at 0.1, so the owned services above are available before most other `StartServerSide` / `StartClientSide` calls.
-- Services marked *per side* are registered once per side; in singleplayer both exist in one process, so pass `ArcanumServiceScope.Client` / `Server` (or `ArcanumServices.ScopeFor(api)`) — an unscoped `Get` returns the server's one first.
+- Services marked *per side* are registered once per side; in singleplayer both exist in one process, so pass `ArcanumServiceScope.Client` / `Server`, or use `ArcanumServices.GetForSide<T>(side)` / `GetFor<T>(api)` — an unscoped `Get` returns the server's one first.
 
 ---
 

@@ -108,6 +108,8 @@ ArcanumRuntime.Current?.Dispose();
 | `Register<T>(T service, ArcanumServiceScope scope = Global)` | Registers or replaces a service of type `T` in the given scope. Throws if no runtime is active. |
 | `Unregister<T>(ArcanumServiceScope scope = Global)` | Removes the registered `T` from the given scope. No-op if no runtime is active. |
 | `Get<T>(ArcanumServiceScope? scope = null)` | Returns the registered `T` or null. Returns null if no runtime is active. |
+| `GetForSide<T>(EnumAppSide side)` | Returns the `T` visible to a side: its own scope (`Client` or `Server`), then `Global`, then `World`; never the other side's. |
+| `GetFor<T>(ICoreAPI? api)` | `GetForSide<T>` for the side of `api`; the unscoped `Get<T>()` when `api` is neither a client nor a server API. |
 | `TryGet<T>(out T? service, ArcanumServiceScope? scope = null)` | Returns true and the service if one is registered. |
 | `EnsureInitialized<T>(Func<T> factory, ArcanumServiceScope scope = Global)` | Returns the existing `T` or creates and registers one. Throws if no runtime is active. |
 | `Get(Type type, ArcanumServiceScope? scope = null)` | Non-generic get by `Type`. Returns null if no runtime is active. |
@@ -117,7 +119,7 @@ ArcanumRuntime.Current?.Dispose();
 
 - Registration is thread-safe.
 - Use `T` as the service contract. For example, register `PityTracker` and resolve it via `ArcanumServices.Get<IPityTracker>()`.
-- Services that implement `IDisposable` are disposed by `Shutdown` and `Unregister`.
-- Prefer explicit `Client` / `Server` scopes for side-specific services. `Get<T>()` without a scope searches `Global`, `Server`, `Client`, `World` in that order, so in singleplayer a call from client code finds the **server's** instance of a service both sides register (`IEventBusService`, `IDeferredWorkService`, `IEffectResistanceService`, `IStatusEffectService`). `ArcanumServices.ScopeFor(api)` gives the scope of an API.
+- Services that implement `IDisposable` are disposed by `Shutdown` and `Unregister`, once: an instance registered under several types or scopes is disposed when its last registration goes, and a service whose `Dispose` unregisters itself is not disposed again. `Register` replacing an instance that is still registered elsewhere does not dispose it.
+- Prefer explicit `Client` / `Server` scopes for side-specific services. `Get<T>()` without a scope searches `Global`, `Server`, `Client`, `World` in that order, so in singleplayer a call from client code finds the **server's** instance of a service both sides register (`IEventBusService`, `IEffectResistanceService`, `IStatusEffectService`). Code that knows its side uses `GetForSide<T>(side)` or `GetFor<T>(api)`. `ArcanumServices.ScopeFor(api)` gives the scope of an API.
 - `Get<T>` and `Get(Type)` return null when no runtime is active, making them safe for logging paths.
 - `Register` and `EnsureInitialized` throw when no runtime is active, since registration requires an active world.

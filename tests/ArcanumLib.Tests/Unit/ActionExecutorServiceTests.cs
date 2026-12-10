@@ -43,7 +43,7 @@ public class ActionExecutorServiceTests : IDisposable
     public void Execute_RequiredPermissionMissing_ReturnsNotAvailable()
     {
         var service = new ActionExecutorService(_sapi);
-        var player = Substitute.For<IServerPlayer>();
+        var player = PlayerSubstitute.For<IServerPlayer>();
         player.HasPrivilege("build").Returns(false);
 
         var result = service.Execute(new ActionDescriptor
@@ -195,6 +195,56 @@ public class ActionExecutorServiceTests : IDisposable
         Assert.Equal(0, service.GetRemainingCooldown(10, "roll", _sapi));
     }
 
+    [Fact]
+    public void Cooldown_SamePlayerWithANewEntity_IsStillOnCooldown()
+    {
+        _world.ElapsedMilliseconds.Returns(0L);
+        var service = new ActionExecutorService(_sapi);
+        ArcanumServices.Get<IActionRegistryService>()!.Register(CreateHandler("blink"));
+        var descriptor = new ActionDescriptor { Id = "blink", CooldownMs = 10000 };
+
+        Assert.True(service.Execute(descriptor, CreateContext(CreatePlayerWithEntity(11, "uid-a"))).IsSuccess);
+        // reconnect: same player, new entity
+        var result = service.Execute(descriptor, CreateContext(CreatePlayerWithEntity(12, "uid-a")));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(10000, service.GetRemainingCooldown("uid-a", "blink", _sapi));
+        Assert.Equal(10000, service.GetRemainingCooldown(12, "blink", _sapi));
+    }
+
+    [Fact]
+    public void Cooldown_DifferentPlayers_AreIndependent()
+    {
+        _world.ElapsedMilliseconds.Returns(0L);
+        var service = new ActionExecutorService(_sapi);
+        ArcanumServices.Get<IActionRegistryService>()!.Register(CreateHandler("blink"));
+        var descriptor = new ActionDescriptor { Id = "blink", CooldownMs = 10000 };
+
+        Assert.True(service.Execute(descriptor, CreateContext(CreatePlayerWithEntity(13, "uid-a"))).IsSuccess);
+        Assert.True(service.Execute(descriptor, CreateContext(CreatePlayerWithEntity(14, "uid-b"))).IsSuccess);
+    }
+
+    [Fact]
+    public void ForgetEntity_KeepsActiveCooldownsAndDropsExpiredOnes()
+    {
+        _world.ElapsedMilliseconds.Returns(0L);
+        var service = new ActionExecutorService(_sapi);
+        var registry = ArcanumServices.Get<IActionRegistryService>()!;
+        registry.Register(CreateHandler("short"));
+        registry.Register(CreateHandler("long"));
+        var player = CreatePlayerWithEntity(15, "uid-c");
+        service.Execute(new ActionDescriptor { Id = "short", CooldownMs = 100 }, CreateContext(player));
+        service.Execute(new ActionDescriptor { Id = "long", CooldownMs = 10000 }, CreateContext(player));
+
+        _world.ElapsedMilliseconds.Returns(500L);
+        service.ForgetEntity(15, 500);
+
+        Assert.Equal(9500, service.GetRemainingCooldown("uid-c", "long", _sapi));
+        Assert.Equal(0, service.GetRemainingCooldown("uid-c", "short", _sapi));
+        service.ClearCooldowns("uid-c");
+        Assert.Equal(0, service.GetRemainingCooldown("uid-c", "long", _sapi));
+    }
+
     private static IActionHandler CreateHandler(string id)
     {
         var handler = Substitute.For<IActionHandler>();
@@ -209,9 +259,10 @@ public class ActionExecutorServiceTests : IDisposable
         return new ActionContext(_sapi, player, null, null, null);
     }
 
-    private static IServerPlayer CreatePlayerWithEntity(long entityId)
+    private static IServerPlayer CreatePlayerWithEntity(long entityId, string? uid = null)
     {
-        var player = Substitute.For<IServerPlayer>();
+        var player = PlayerSubstitute.For<IServerPlayer>();
+        if (uid != null) player.PlayerUID.Returns(uid);
         var entity = Substitute.For<EntityPlayer>();
         entity.EntityId = entityId;
         player.Entity.Returns(entity);

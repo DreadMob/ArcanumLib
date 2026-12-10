@@ -408,25 +408,13 @@ public class PlayerZoneTracker : ModSystem
             var sp = p as IServerPlayer;
             if (sp?.Entity?.Pos == null) continue;
 
-            var pos = sp.Entity.Pos.XYZ;
-            int dim = sp.Entity.Pos.Dimension;
-            int cs = GlobalConstants.ChunkSize;
-            var chunk = new BlockPos(
-                (int)Math.Floor(pos.X / cs),
-                (int)Math.Floor(pos.Y / cs),
-                (int)Math.Floor(pos.Z / cs),
-                dim);
-
-            HashSet<string>? current = null;
-            if (_chunkIndex.TryGetValue(chunk, out var candidates))
-            {
-                foreach (var zoneId in candidates)
-                {
-                    if (!_zones.TryGetValue(zoneId, out var zone)) continue;
-                    if (zone.Shape.Contains(pos))
-                        (current ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(zoneId);
-                }
-            }
+            // A zone outside the main dimension may give its shape in dimension-local coordinates (BlockPos.Y) or in
+            // internal ones (BlockPos.ToVec3d, Y plus the dimension offset): the player is tested in both. They never
+            // overlap, internal Y starts at the dimension boundary.
+            var entityPos = sp.Entity.Pos;
+            int dim = entityPos.Dimension;
+            HashSet<string>? current = CollectZones(new Vec3d(entityPos.X, entityPos.Y, entityPos.Z), dim, null);
+            if (dim != 0) current = CollectZones(entityPos.XYZ, dim, current);
 
             // Nothing now and nothing before: no allocation and no callbacks.
             if (current == null)
@@ -437,6 +425,25 @@ public class PlayerZoneTracker : ModSystem
 
             UpdatePlayer(sp, current);
         }
+    }
+
+    private HashSet<string>? CollectZones(Vec3d pos, int dim, HashSet<string>? current)
+    {
+        int cs = GlobalConstants.ChunkSize;
+        var chunk = new BlockPos(
+            (int)Math.Floor(pos.X / cs),
+            (int)Math.Floor(pos.Y / cs),
+            (int)Math.Floor(pos.Z / cs),
+            dim);
+
+        if (!_chunkIndex.TryGetValue(chunk, out var candidates)) return current;
+        foreach (var zoneId in candidates)
+        {
+            if (!_zones.TryGetValue(zoneId, out var zone)) continue;
+            if (zone.Shape.Contains(pos))
+                (current ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(zoneId);
+        }
+        return current;
     }
 
     private void UpdatePlayer(IServerPlayer player, HashSet<string> current)

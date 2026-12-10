@@ -72,7 +72,7 @@ public class StatCoalescingEngine : IStatCoalescingEngine, IDisposable
 
     /// <summary>The server's deferred-work service (in singleplayer the client has its own).</summary>
     private static IDeferredWorkService? Deferred =>
-        ArcanumServices.Get<IDeferredWorkService>(ArcanumServiceScope.Server) ?? ArcanumServices.Get<IDeferredWorkService>();
+        ArcanumServices.GetForSide<IDeferredWorkService>(EnumAppSide.Server);
 
     /// <summary>
     /// Enables or disables coalescing at runtime. When disabled, queued stats are applied
@@ -103,8 +103,8 @@ public class StatCoalescingEngine : IStatCoalescingEngine, IDisposable
 
     private class CoalescedUpdate
     {
-        public Dictionary<string, float> Stats = new();
-        public bool IsFlushing;
+        /// <summary>Keyed by stat and category apart: either may contain ':'.</summary>
+        public Dictionary<(string Stat, string Category), float> Stats = new();
     }
 
     private readonly Dictionary<long, CoalescedUpdate> _pendingUpdates = new();
@@ -174,7 +174,7 @@ public class StatCoalescingEngine : IStatCoalescingEngine, IDisposable
         if (player?.EntityId == null) return;
 
         long entityId = player.EntityId;
-        string statKey = string.IsNullOrEmpty(category) ? stat : $"{category}:{stat}";
+        var statKey = (stat, CoalescedCategory(category));
 
         bool needsSchedule;
         lock (_syncLock)
@@ -186,7 +186,7 @@ public class StatCoalescingEngine : IStatCoalescingEngine, IDisposable
             }
 
             update.Stats[statKey] = value;
-            needsSchedule = update.Stats.Count == 1 && !update.IsFlushing;
+            needsSchedule = update.Stats.Count == 1;
         }
 
         if (needsSchedule)
@@ -240,14 +240,14 @@ public class StatCoalescingEngine : IStatCoalescingEngine, IDisposable
 
             if (stats != null)
             {
+                string coalescedCategory = CoalescedCategory(category);
                 foreach (var stat in stats)
                 {
-                    string statKey = string.IsNullOrEmpty(category) ? stat.Key : $"{category}:{stat.Key}";
-                    update.Stats[statKey] = stat.Value;
+                    update.Stats[(stat.Key, coalescedCategory)] = stat.Value;
                 }
             }
 
-            needsSchedule = update.Stats.Count == addedCount && !update.IsFlushing;
+            needsSchedule = update.Stats.Count == addedCount;
         }
 
         if (needsSchedule)
@@ -271,8 +271,7 @@ public class StatCoalescingEngine : IStatCoalescingEngine, IDisposable
 
         lock (_syncLock)
         {
-            if (!_pendingUpdates.TryGetValue(entityId, out var update)) return;
-            if (update.IsFlushing) return;
+            if (!_pendingUpdates.ContainsKey(entityId)) return;
         }
 
         Deferred?.Cancel(StatKey(entityId));
@@ -354,58 +353,33 @@ public class StatCoalescingEngine : IStatCoalescingEngine, IDisposable
 
     private void FlushUpdates(ICoreServerAPI api, long entityId)
     {
-        CoalescedUpdate? update;
+        // Taken out of the queue before applying: an update queued while this flush runs (for example by a
+        // watched-attribute listener) starts a new batch with its own flush instead of being dropped.
+        List<KeyValuePair<(string Stat, string Category), float>> stats;
         lock (_syncLock)
         {
-            if (!_pendingUpdates.TryGetValue(entityId, out update)) return;
-            if (update.IsFlushing) return;
-            update.IsFlushing = true;
+            if (!_pendingUpdates.Remove(entityId, out var update)) return;
+            stats = update.Stats.ToList();
         }
 
         var entity = api.World.GetEntityById(entityId) as EntityPlayer;
-        if (entity?.EntityId == null)
-        {
-            lock (_syncLock)
-            {
-                _pendingUpdates.Remove(entityId);
-            }
-            return;
-        }
-
-        List<KeyValuePair<string, float>> stats;
-        lock (_syncLock)
-        {
-            stats = update.Stats.ToList();
-        }
+        if (entity?.EntityId == null) return;
 
         for (int i = 0; i < stats.Count; i++)
         {
             var kv = stats[i];
-            (string category, string statName) = ParseStatKey(kv.Key);
-            entity.Stats.Set(statName, category, kv.Value, true);
+            entity.Stats.Set(kv.Key.Stat, kv.Key.Category, kv.Value, true);
         }
 
         if (!string.IsNullOrEmpty(MarkDirtyAttributePath))
         {
             entity.WatchedAttributes.MarkPathDirty(MarkDirtyAttributePath);
         }
-
-        lock (_syncLock)
-        {
-            _pendingUpdates.Remove(entityId);
-        }
     }
 
-    private (string category, string statName) ParseStatKey(string statKey)
-    {
-        int colonIndex = statKey.IndexOf(':');
-        if (colonIndex > 0)
-        {
-            return (statKey.Substring(0, colonIndex), statKey.Substring(colonIndex + 1));
-        }
-
-        return (DefaultCategory, statKey);
-    }
+    /// <summary>An empty category is applied as <see cref="DefaultCategory" />.</summary>
+    private string CoalescedCategory(string? category)
+        => string.IsNullOrEmpty(category) ? DefaultCategory : category;
 
     private void OnPlayerDisconnect(IServerPlayer player)
     {
@@ -418,14 +392,14 @@ public class StatCoalescingEngine : IStatCoalescingEngine, IDisposable
     {
         // Flush pending stats instead of dropping them — coalesced updates that are
         // cancelled here would never reach the entity, while callers may already
-        // have recorded them as applied.
-        if (IsEnabled && _sapi != null)
+        // have recorded them as applied. Updates queued before coalescing was disabled count too.
+        Deferred?.Cancel(StatKey(entityId));
+        if (_sapi != null)
         {
-            ForceFlush(_sapi, entityId);
+            FlushUpdates(_sapi, entityId);
             return;
         }
 
-        Deferred?.Cancel(StatKey(entityId));
         lock (_syncLock)
         {
             _pendingUpdates.Remove(entityId);
@@ -434,7 +408,7 @@ public class StatCoalescingEngine : IStatCoalescingEngine, IDisposable
 
     // ── Static convenience facade ────────────────────────────────────────
 
-    private static IStatCoalescingEngine? Instance => ArcanumServices.Get<IStatCoalescingEngine>();
+    private static IStatCoalescingEngine? Instance => ArcanumServices.GetForSide<IStatCoalescingEngine>(EnumAppSide.Server);
 
     /// <summary>
     /// Starts the registered engine instance. Delegates to the instance in <see cref="ArcanumServices"/>.

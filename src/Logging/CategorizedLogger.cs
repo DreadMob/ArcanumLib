@@ -539,8 +539,10 @@ public sealed class CategorizedLogger : ICategorizedLogger, IDisposable
         finally
         {
             flushSemaphore.Dispose();
-            ArcanumServices.Unregister<CategorizedLogger>();
-            ArcanumServices.Unregister<ICategorizedLogger>();
+            // Only this instance's own registrations: a private logger (or an older one) must not remove the registered one.
+            var registry = ArcanumRuntime.Current?.Services;
+            registry?.UnregisterInstance<CategorizedLogger>(this);
+            registry?.UnregisterInstance<ICategorizedLogger>(this);
         }
     }
 }

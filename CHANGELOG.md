@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ArcanumServices.GetForSide<T>(EnumAppSide)` / `ArcanumServices.GetFor<T>(ICoreAPI?)` and `ArcanumServiceRegistry.GetForSide` — side-aware lookup: the side's own scope, then Global, then World, never the other side's instance. The unscoped `Get<T>()` keeps its search order.
+- `IDeferredWorkService.Stop(EnumAppSide)` (default: `Stop()`) and `DeferredWorkService.Stop(EnumAppSide)` — stop one side's scheduler.
+- `ActionExecutorService.GetRemainingCooldown(string playerUid, string actionId, ICoreServerAPI)` and `ActionExecutorService.ClearCooldowns(string playerUid)`.
+- `IModDataStore<T>.LoadFailed` (default `false`) and `ModDataStoreInstance.BackupKey` — a store whose stored entry fails to load (unparsable, newer version, missing or failing migration) runs on defaults, never saves over the stored entry and copies the stored bytes to `<key>.loadfailed`.
+- `ModConfig<T>.BrokenFilename` — a config file that failed to load is copied to `<name>.broken.json` before `Save()` overwrites it; when the copy fails nothing is written (`IOError`).
 - `BoardOptions.RealDays` — a board whose run-out times and confirm days are real days (a calendar day is ~48 real minutes): stored in calendar days as before, scaled by `ContractBoard.DayScale` on post and when work is marked done, and shown as real time in the board window (`BoardPagePacket.DayScale`).
 - `ArcanumLib.Boards` — contract boards: `ContractBoard` (post / accept / turn in / abandon / cancel / collect / expire, item escrow, events, lang prefix), goals as `IBoardGoal` registered by kind, extra rewards as `IBoardRewardSource`, `BoardRegistry` (boards stored in the world save, expiry ticks, `/arcanum transfer` participant, `arcanumlib:boards` channel), block `arcanumlib.ContractBoard` and the board / post windows, `/arcanum boards list | show | cancel`. Moved from the Quest Framework bounty board; `BoardContract` keeps its proto layout, so saved boards load unchanged.
 - `ArcanumLib.Common.MachineClaims.MayWork` — land-claim test for machines working in a tick path (quiet `TestAccess`, the refusal told to the driver/owner at most every 4 s; owner-offline block entities only in unclaimed land and own claims). Moved from AlegacySteamworks.
@@ -41,6 +46,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `ModDataStore`: loading on savegame load/create skips stores already loaded from the current savegame, so unsaved changes survive repeated lifecycle events.
+- `ModConfig.Load()`/`Reload()`: a file that fails to parse or validate keeps the previous config on a reload (defaults only on the first load); failures are logged as errors.
+- Boards: escrowed stacks leave the escrow only once handed over (unresolvable stacks wait in the pending returns or the offline refund), escrowing into a contract with an escrow merges, a post that fails after the contract was added is rolled back, and a registry board whose stored state fails to load runs empty, is never saved and is copied to `<save key>.loadfailed`.
+- Board post window: a picked target survives the field rewriting its name (markup, spacing); name lookups use an index built once per world and language.
+- Singleplayer: one `DeferredWorkService` serves both sides (the Client and Server scopes hold the same instance, each side starts and stops only its own scheduler).
+- `ActionExecutorService` keys cooldowns by `PlayerUID`: they survive a reconnect; on disconnect only expired ones are dropped.
+- `BlockEntityPackets.FromClient(minIntervalMs)` limits each player separately; one player's packets no longer drop another's.
+- `ArcanumServiceRegistry` disposes an instance registered under several types or scopes once, when its last registration goes, and never re-enters the `Dispose` of a service that unregisters itself.
 - Documentation brought up to the code: new pages for blocks (FacePlayer, multiblock forwarding/reach, ground piles), the clock, vehicles and rider poses, player animations, account transfer, player trackers, GUI controls, rendering helpers, packet security, hotkeys and chat announcements; stale API in InventoryHelpers, ModConfig, ItemMode, TagMatcher, Diagnostics, ModDataStore and PityTracker fixed; pages whose navigation parent no longer existed are reachable again.
 - Consolidated multiple `ModSystem` classes into `ArcanumDataModSystem`, `ArcanumPerformanceModSystem`, and `ArcanumLibModSystem`.
 - `ArcanumLibModSystem` now registers client and server APIs under `ArcanumServiceScope.Client` and `ArcanumServiceScope.Server`.
@@ -54,6 +67,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Singleplayer: the client's `ArcanumPerformanceModSystem` started the deferred-work service found by an unscoped lookup (the server's), left the client-scope one idle, and on shutdown stopped the server's scheduler and unregistered and disposed the server's `StatCoalescingEngine` and `GameTimeScheduler`.
+- Services disposed twice or more: `PlaytimeTracker` (saved three times on shutdown), `StatCoalescingEngine` and `GameTimeScheduler` (disposed by their mod system and again by `Unregister`); `CategorizedLogger.Dispose` unregistered whatever logger was registered, also when it was a private one.
+- `PlayerZoneTracker` (and `PlayerProximityTracker`) never detected a player in a zone outside the main dimension whose shape uses dimension-local coordinates.
+- `PityTracker.Initialize()` reloaded the store and lost counters recorded since the last save.
+- `StatCoalescingEngine`: a category or stat containing `:` was split into the wrong stat and category; an update queued while a flush ran was lost; a disconnect dropped updates queued before `IsEnabled` was turned off.
+- Unit tests: player interfaces are substituted through a generated type (`PlayerSubstitute`), since `IPlayer` has an internal member Castle cannot implement; broadcast tests check the batched recipients.
 - `SeatBodyLock` (client): a player on a block seat or bed (`IMountableSeat.Entity` null, `AngleMode` `FixateYaw`/`Fixate`: vanilla beds, AlegacyCuriosities seats and beds, QF pose seats) is drawn with the seat's yaw. The game fixed the body only in the rider's own third person view; in first person body yaw followed the camera and went to other players. The rider's own first person view is unchanged.
 - Singleplayer: `StatusEffectModSystem` shared one Global `StatusEffectService` between the client and the server, so effects ticked on both sides (twice as fast) and a client-side despawn could clear server effects. Each side now owns its service in its own scope.
 - Singleplayer: `EventBusService.PublishAsync` queued handlers on the main thread of whichever API was registered last (often the client's for a server bus); each bus now knows its side. `CleanupScope` and `StatCoalescingEngine` cancel deferred work on their own side, `StatusEffectService` reads the resistance service of the entity's side.

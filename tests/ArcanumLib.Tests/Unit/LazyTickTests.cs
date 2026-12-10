@@ -146,7 +146,10 @@ public class LazyTickTests : IDisposable
         try
         {
             var service = ArcanumServices.Get<IStatusEffectService>(ArcanumServiceScope.Server)!;
-            System.Threading.Tasks.Task.Run(() => service.Apply(new DummyEntity(12), Effect("worker"), 5000)).Wait();
+            // A dedicated thread: Task.Run(...).Wait() may inline the task onto this (the "main") thread.
+            var worker = new System.Threading.Thread(() => service.Apply(new DummyEntity(12), Effect("worker"), 5000));
+            worker.Start();
+            worker.Join();
 
             Assert.False(system.IsTicking);
             sapi.Event.DidNotReceiveWithAnyArgs().RegisterGameTickListener(default(Action<float>)!, 0, 0);

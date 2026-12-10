@@ -74,8 +74,7 @@ public class ArcanumDataModSystem : ModSystem
             _sapi.Event.GameWorldSave -= OnGameWorldSave;
         }
 
-        if (ArcanumServices.Get<IPlaytimeTracker>(ArcanumServiceScope.Server) is { } playtime)
-            playtime.Dispose();
+        // Removing the last registration disposes the tracker (once; it saves on dispose).
         ArcanumServices.Unregister<PlaytimeTracker>(ArcanumServiceScope.Server);
         ArcanumServices.Unregister<IPlaytimeTracker>(ArcanumServiceScope.Server);
 
@@ -113,9 +112,13 @@ public class ArcanumDataModSystem : ModSystem
 
     private void OnPlayerDisconnect(IServerPlayer player)
     {
-        if (player?.Entity?.EntityId != null)
-        {
-            ArcanumServices.Get<IActionExecutorService>()?.ClearCooldowns(player.Entity.EntityId);
-        }
+        if (player?.Entity == null) return;
+
+        // Cooldowns belong to the player and survive a reconnect: only the entity mapping and expired entries go.
+        var executor = ArcanumServices.GetForSide<IActionExecutorService>(EnumAppSide.Server);
+        if (executor is ActionExecutorService own)
+            own.ForgetEntity(player.Entity.EntityId, _sapi?.World?.ElapsedMilliseconds ?? long.MaxValue);
+        else
+            executor?.ClearCooldowns(player.Entity.EntityId);
     }
 }

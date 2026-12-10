@@ -76,6 +76,8 @@ var config = new ModConfig<MyConfig>(
 
 ## Notes
 
-- `Load()` falls back to defaults when the file is missing or cannot be parsed.
+- `Load()` uses defaults when the file is missing.
+- A file that cannot be parsed or fails validation gives defaults on the first load; a later `Load()`/`Reload()` keeps the previous `Current`. The result is `ParseFailed` or `ValidationFailed` and the error is logged.
+- Before `Save()` overwrites a file that failed to load, the file is copied to `BrokenFilename` (`<name>.broken.json`). If that copy fails, nothing is written and the result is `IOError`.
 - `Save()` serializes using Newtonsoft.Json with indented formatting.
 - The config type `T` must have a parameterless constructor.

@@ -98,13 +98,24 @@ public class MyModSystem : ModSystem
 - Increment `dataVersion` when the data shape changes; future migrations can check this value.
 - `MarkDirty()` must be called when `Data` is modified, otherwise `Save()` is a no-op.
 - `IsDirty` returns `true` if the store has been modified since the last successful `Save()`.
+- `ArcanumDataModSystem` loads every registered store when the savegame is loaded or created and saves them on world save. A store already loaded from the current savegame is not loaded again, so unsaved changes survive repeated lifecycle events; `Load()` always reloads.
+
+## Load failures
+
+A load fails when the stored entry cannot be parsed, its version is newer than `dataVersion`, or a migration is missing, returns null or throws. A missing entry is not a failure. After a failure:
+
+- `LoadFailed` is `true` and `Data` holds factory defaults;
+- `Save()` writes nothing, so the stored entry stays as it was, and logs that once;
+- the stored bytes are copied to `<StoreKey>.loadfailed` in the savegame (`ModDataStoreInstance.BackupKey`).
+
+The next successful `Load()` clears the state. `IModDataStore<T>.LoadFailed` defaults to `false` for other implementations.
 
 ## Migrations
 
-When you bump `dataVersion`, register a migration to transform the old loaded JSON before it is assigned to `Data`:
+When you bump `dataVersion`, register a migration from each old version to transform the loaded JSON before it is assigned to `Data`. A migration registered for version `n` turns version `n` into `n + 1`:
 
 ```csharp
-store.RegisterMigration(1, 2, old =>
+store.RegisterMigration(1, old =>
 {
     var data = old.ToObject<MySaveData>();
     data.NewField = data.OldField;

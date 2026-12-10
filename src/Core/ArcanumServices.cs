@@ -67,14 +67,45 @@ public static class ArcanumServices
 
     /// <summary>
     /// Returns the registered service of type <typeparamref name="T" /> from the requested <paramref name="scope" />, or null.
-    /// If <paramref name="scope" /> is <c>null</c>, any scope is accepted and the first match is returned.
-    /// Returns <c>null</c> when no runtime is active.
+    /// If <paramref name="scope" /> is <c>null</c>, any scope is accepted and the first match is returned
+    /// (Global, Server, Client, then World). Returns <c>null</c> when no runtime is active.
     /// </summary>
+    /// <remarks>
+    /// In singleplayer the client and the server share one runtime, so an unscoped lookup from client code can
+    /// return the server's instance of a service that both sides register. Use <see cref="GetForSide{T}" /> or
+    /// <see cref="GetFor{T}" /> when the calling side matters.
+    /// </remarks>
     /// <typeparam name="T">The service type.</typeparam>
     /// <param name="scope">The scope to search, or <c>null</c> to search all scopes.</param>
     /// <returns>The registered service instance, or <c>null</c> if no service is registered or no runtime is active.</returns>
     public static T? Get<T>(ArcanumServiceScope? scope = null) where T : class
         => Registry?.Get<T>(scope);
+
+    /// <summary>
+    /// Returns the registered service of type <typeparamref name="T" /> visible to <paramref name="side" />:
+    /// the side's own scope first, then <see cref="ArcanumServiceScope.Global" />, then <see cref="ArcanumServiceScope.World" />.
+    /// The other side's scope is never searched. Returns <c>null</c> when no runtime is active.
+    /// </summary>
+    /// <typeparam name="T">The service type.</typeparam>
+    /// <param name="side">The side the caller runs on.</param>
+    /// <returns>The registered service instance, or <c>null</c> if none is visible to the side or no runtime is active.</returns>
+    public static T? GetForSide<T>(EnumAppSide side) where T : class
+        => Registry?.GetForSide<T>(side);
+
+    /// <summary>
+    /// Returns the registered service of type <typeparamref name="T" /> for the side of <paramref name="api" />
+    /// (see <see cref="GetForSide{T}" />). When <paramref name="api" /> is neither a server nor a client API
+    /// (for example <c>null</c>), behaves like the unscoped <see cref="Get{T}" />.
+    /// </summary>
+    /// <typeparam name="T">The service type.</typeparam>
+    /// <param name="api">The API of the calling side, or <c>null</c> when unknown.</param>
+    /// <returns>The registered service instance, or <c>null</c> if none is found or no runtime is active.</returns>
+    public static T? GetFor<T>(ICoreAPI? api) where T : class => api switch
+    {
+        ICoreServerAPI => GetForSide<T>(EnumAppSide.Server),
+        ICoreClientAPI => GetForSide<T>(EnumAppSide.Client),
+        _ => Get<T>()
+    };
 
     /// <summary>
     /// Tries to return the registered service of type <typeparamref name="T" />.

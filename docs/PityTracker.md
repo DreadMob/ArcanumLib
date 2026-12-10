@@ -105,6 +105,8 @@ tracker.AddLegacyFallbackKey("anothermod:oldpity");
 
 If the new `arcanumlib:pity` store is empty, the tracker tries each registered legacy key once and imports the old counters.
 
+`Initialize()` may run again (a consumer ensuring the tracker exists calls it on every start): a store already loaded from the current savegame keeps its unsaved counters; a new savegame is loaded fresh.
+
 ### Save
 
 ```csharp

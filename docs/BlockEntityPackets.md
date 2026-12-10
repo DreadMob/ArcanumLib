@@ -74,7 +74,7 @@ A `FromClient` message runs only after, in order:
 
 1. a valid server player;
 2. the gate for its `BlockEntityAction` — by default `BlockEntityAccessGate.CheckAccess` (position, dimension, reach, loaded chunk, land-claim `Use`; the claim refusal also tells the player). `Configure` is the default action, `InsertExtract` for item moves, `Listen` checks only location (a viewer reporting), `None` skips the gate (closing a window must work out of reach);
-3. the optional `minIntervalMs` rate limit of that message on this block entity;
+3. the optional `minIntervalMs` rate limit of that message on this block entity, per sending player (one player's spam never drops another player's packet);
 4. a ProtoBuf decode that never throws.
 
 A refusal or an unreadable payload is dropped and logged rate-limited without the payload; a handler that throws is logged and the packet dropped. `WithGate((player, action) => …)` replaces the gate — for a stricter reach check or an owner rule; it must report its own refusals.

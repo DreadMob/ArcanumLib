@@ -15,7 +15,7 @@ public class InventoryExtensionsTests
     [Fact]
     public void TryGiveOrDrop_Success_ReturnsTrue()
     {
-        var player = Substitute.For<IPlayer>();
+        var player = PlayerSubstitute.For<IPlayer>();
         var stack = new ItemStack(new DummyItem("game:gem"));
         player.InventoryManager.TryGiveItemstack(stack).Returns(true);
 
@@ -25,7 +25,7 @@ public class InventoryExtensionsTests
     [Fact]
     public void TryGiveOrDrop_FailureWithDropPosition_SpawnsAndReturnsFalse()
     {
-        var player = Substitute.For<IPlayer>();
+        var player = PlayerSubstitute.For<IPlayer>();
         player.InventoryManager.TryGiveItemstack(Arg.Any<ItemStack>()).Returns(false);
 
         var world = Substitute.For<IWorldAccessor>();
@@ -46,14 +46,14 @@ public class InventoryExtensionsTests
     [Fact]
     public void TryGiveOrDrop_NullStack_Throws()
     {
-        var player = Substitute.For<IPlayer>();
+        var player = PlayerSubstitute.For<IPlayer>();
         Assert.Throws<ArgumentNullException>(() => player.TryGiveOrDrop(null!, null));
     }
 
     [Fact]
     public void TryGiveOrDrop_ServerPlayer_Success()
     {
-        var player = Substitute.For<IServerPlayer>();
+        var player = PlayerSubstitute.For<IServerPlayer>();
         var stack = new ItemStack(new DummyItem("game:coin"));
         player.InventoryManager.TryGiveItemstack(stack).Returns(true);
 

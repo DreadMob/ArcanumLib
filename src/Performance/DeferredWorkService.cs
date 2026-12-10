@@ -38,6 +38,13 @@ public interface IDeferredWorkService : IDeferredWork
     /// Stops the deferred work scheduler, cancels pending callbacks and clears the task queue.
     /// </summary>
     void Stop();
+
+    /// <summary>
+    /// Stops only the scheduler of <paramref name="side" />, leaving the other side's scheduler running.
+    /// The default implementation stops everything (<see cref="Stop()" />).
+    /// </summary>
+    /// <param name="side">The side whose scheduler stops.</param>
+    void Stop(EnumAppSide side) => Stop();
 }
 
 /// <summary>
@@ -45,6 +52,8 @@ public interface IDeferredWorkService : IDeferredWork
 /// Use this to debounce repeated events, batch mark-dirty calls, or delay
 /// expensive work without storing callback IDs in every caller.
 /// Registered in <see cref="Core.ArcanumServices" /> and disposed with the <see cref="Core.ArcanumRuntime" />.
+/// One instance serves both sides of a runtime: in singleplayer the Client and Server scopes hold the same
+/// instance, each side starts and stops its own scheduler, and calls are routed to the scheduler of the calling thread.
 /// </summary>
 public sealed class DeferredWorkService : IDeferredWorkService, IDisposable
 {
@@ -161,6 +170,17 @@ public sealed class DeferredWorkService : IDeferredWorkService, IDisposable
     {
         StopScheduler(_client);
         StopScheduler(_server);
+    }
+
+    /// <summary>
+    /// Stops only the scheduler of <paramref name="side" /> (cancels its pending callbacks and clears its queue);
+    /// the other side's scheduler keeps running. In singleplayer both sides share this service.
+    /// </summary>
+    /// <param name="side">The side whose scheduler stops.</param>
+    public void Stop(EnumAppSide side)
+    {
+        if (side.IsClient()) StopScheduler(_client);
+        if (side.IsServer()) StopScheduler(_server);
     }
 
     /// <summary>

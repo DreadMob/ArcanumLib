@@ -187,9 +187,26 @@ public class BlockEntityPacketsTests
         h.Table.AddFromClient<BePacketToggle>((_, _) => hits++, BlockEntityAction.Configure, 100);
         int id = BlockEntityPackets.IdOf<BePacketToggle>();
 
-        h.Now = 1000; h.Table.DispatchClient(new FakePlayer(), id, null);
-        h.Now = 1050; Assert.Equal(PacketDispatch.Dropped, h.Table.DispatchClient(new FakePlayer(), id, null));
-        h.Now = 1100; h.Table.DispatchClient(new FakePlayer(), id, null);
+        var player = new FakePlayer();
+        h.Now = 1000; h.Table.DispatchClient(player, id, null);
+        h.Now = 1050; Assert.Equal(PacketDispatch.Dropped, h.Table.DispatchClient(player, id, null));
+        h.Now = 1100; h.Table.DispatchClient(player, id, null);
+        Assert.Equal(2, hits);
+    }
+
+    [Fact]
+    public void Dispatch_RateLimit_IsPerPlayer()
+    {
+        var h = new Harness();
+        int hits = 0;
+        h.Table.AddFromClient<BePacketToggle>((_, _) => hits++, BlockEntityAction.Configure, 250);
+        int id = BlockEntityPackets.IdOf<BePacketToggle>();
+        var first = new FakePlayer { Uid = "a" };
+        var second = new FakePlayer { Uid = "b" };
+
+        h.Now = 1000; Assert.Equal(PacketDispatch.Handled, h.Table.DispatchClient(first, id, null));
+        h.Now = 1050; Assert.Equal(PacketDispatch.Handled, h.Table.DispatchClient(second, id, null));
+        h.Now = 1100; Assert.Equal(PacketDispatch.Dropped, h.Table.DispatchClient(first, id, null));
         Assert.Equal(2, hits);
     }
 

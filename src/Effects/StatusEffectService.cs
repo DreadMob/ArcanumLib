@@ -138,8 +138,7 @@ public class StatusEffectService : IStatusEffectService
         {
             // Check immunities and resistances
             // The entity's own side: in singleplayer both sides register a resistance service.
-            var resistance = ArcanumServices.Get<IEffectResistanceService>(ArcanumServices.ScopeFor(entity.Api))
-                ?? ArcanumServices.Get<IEffectResistanceService>();
+            var resistance = ArcanumServices.GetFor<IEffectResistanceService>(entity.Api);
             if (resistance != null)
             {
                 if (resistance.IsImmuneToEffect(entity, effect)) return null;

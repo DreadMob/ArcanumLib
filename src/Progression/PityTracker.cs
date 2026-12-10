@@ -171,13 +171,15 @@ namespace ArcanumLib.Progression
 
         /// <summary>
         /// Loads data and performs one-time migration from the registered legacy save keys if needed.
-        /// Safe to call multiple times; only re-imports when the new store is empty. Thread-safe.
+        /// Safe to call multiple times: a store already loaded from the current savegame keeps its unsaved counters,
+        /// and legacy data is imported only when the store is empty. Thread-safe.
         /// </summary>
         public void Initialize()
         {
             lock (_syncLock)
             {
-                _store.Load();
+                if (_store is ISaveGameBoundStore bound) bound.EnsureLoadedForCurrentSaveGame();
+                else _store.Load();
 
                 if (_store.Data.Count == 0)
                 {

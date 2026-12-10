@@ -93,8 +93,8 @@ public sealed class BlockEntityPackets
     }
 
     /// <summary>Registers a client→server message and its server handler. Register on both sides (the client
-    /// never runs the handler); <paramref name="minIntervalMs"/> drops repeats of this message that come sooner
-    /// (any player), for sliders and other GUI spam.</summary>
+    /// never runs the handler); <paramref name="minIntervalMs"/> drops repeats of this message from the same player
+    /// that come sooner, for sliders and other GUI spam.</summary>
     public BlockEntityPackets FromClient<T>(Action<IServerPlayer, T> handler,
         BlockEntityAction action = BlockEntityAction.Configure, int minIntervalMs = 0) where T : class, new()
     {

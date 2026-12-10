@@ -49,8 +49,7 @@ public class ServerBroadcasterTests
 
         ServerBroadcaster.BroadcastPacket(sapi, channel, "msg");
 
-        channel.Received().SendPacket("msg", players[0]);
-        channel.Received().SendPacket("msg", players[1]);
+        Assert.Equal(players, Recipients(channel, "msg"));
     }
 
     [Fact]
@@ -63,8 +62,7 @@ public class ServerBroadcasterTests
 
         ServerBroadcaster.BroadcastPacket(sapi, channel, "msg", p => p.PlayerUID == "b");
 
-        channel.DidNotReceive().SendPacket("msg", players[0]);
-        channel.Received().SendPacket("msg", players[1]);
+        Assert.Equal(new[] { players[1] }, Recipients(channel, "msg"));
     }
 
     [Fact]
@@ -78,8 +76,7 @@ public class ServerBroadcasterTests
 
         ServerBroadcaster.BroadcastPacketInRange(sapi, channel, "msg", 0, 0, 0, 5);
 
-        channel.Received().SendPacket("msg", near);
-        channel.DidNotReceive().SendPacket("msg", far);
+        Assert.Equal(new[] { near }, Recipients(channel, "msg"));
     }
 
     [Fact]
@@ -92,7 +89,7 @@ public class ServerBroadcasterTests
 
         ServerBroadcaster.BroadcastPacketInRange(sapi, channel, "msg", 0, 0, 0, 0);
 
-        channel.DidNotReceive().SendPacket("msg", near);
+        Assert.Empty(Recipients(channel, "msg"));
     }
 
     [Fact]
@@ -106,8 +103,7 @@ public class ServerBroadcasterTests
 
         ServerBroadcaster.BroadcastPacketExcept(sapi, channel, "msg", new[] { "a" });
 
-        channel.DidNotReceive().SendPacket("msg", a);
-        channel.Received().SendPacket("msg", b);
+        Assert.Equal(new[] { b }, Recipients(channel, "msg"));
     }
 
     [Fact]
@@ -120,7 +116,20 @@ public class ServerBroadcasterTests
 
         ServerBroadcaster.BroadcastPacketToGroup(sapi, channel, "msg", _ => true);
 
-        channel.Received().SendPacket("msg", a);
+        Assert.Equal(new[] { a }, Recipients(channel, "msg"));
+    }
+
+    /// <summary>
+    /// Every player that received <paramref name="packet"/>, across all SendPacket calls. Broadcasts send one
+    /// call with all recipients, so per-player Received() checks would not match.
+    /// </summary>
+    private static List<IServerPlayer> Recipients(IServerNetworkChannel channel, object packet)
+    {
+        return channel.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(IServerNetworkChannel.SendPacket))
+            .Where(c => Equals(c.GetArguments()[0], packet))
+            .SelectMany(c => c.GetArguments()[1] as IServerPlayer[] ?? Array.Empty<IServerPlayer>())
+            .ToList();
     }
 
     private static ICoreServerAPI CreateSapi()
@@ -133,7 +142,7 @@ public class ServerBroadcasterTests
 
     private static IServerPlayer CreatePlayer(string uid, double x, double y, double z)
     {
-        var player = Substitute.For<IServerPlayer>();
+        var player = PlayerSubstitute.For<IServerPlayer>();
         player.PlayerUID.Returns(uid);
 
         var entity = new EntityPlayer();

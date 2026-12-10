@@ -14,6 +14,8 @@ public class ArcanumPerformanceModSystem : ModSystem
 {
     private IStatCoalescingEngine? _statCoalescing;
     private IGameTimeScheduler? _gameTimeScheduler;
+    private IDeferredWorkService? _deferred;
+    private EnumAppSide _side;
 
     /// <summary>
     /// Returns the execution order relative to other systems.
@@ -29,13 +31,15 @@ public class ArcanumPerformanceModSystem : ModSystem
     public override bool ShouldLoad(EnumAppSide forSide) => true;
 
     /// <summary>
-    /// Starts the deferred work scheduler on the client.
+    /// Starts the client scheduler of the deferred work service visible to the client.
     /// <see cref="IDeferredWorkService"/> is owned and registered by <see cref="ArcanumLibModSystem"/>.
     /// </summary>
     /// <param name="capi">The client API.</param>
     public override void StartClientSide(ICoreClientAPI capi)
     {
-        ArcanumServices.Get<IDeferredWorkService>()?.Start(capi);
+        _side = EnumAppSide.Client;
+        _deferred = ArcanumServices.GetForSide<IDeferredWorkService>(EnumAppSide.Client);
+        _deferred?.Start(capi);
     }
 
     /// <summary>
@@ -45,7 +49,9 @@ public class ArcanumPerformanceModSystem : ModSystem
     /// <param name="sapi">The server API.</param>
     public override void StartServerSide(ICoreServerAPI sapi)
     {
-        ArcanumServices.Get<IDeferredWorkService>()?.Start(sapi);
+        _side = EnumAppSide.Server;
+        _deferred = ArcanumServices.GetForSide<IDeferredWorkService>(EnumAppSide.Server);
+        _deferred?.Start(sapi);
 
         var gameTime = new GameTimeScheduler();
         _gameTimeScheduler = gameTime;
@@ -61,20 +67,38 @@ public class ArcanumPerformanceModSystem : ModSystem
     }
 
     /// <summary>
-    /// Stops all performance and scheduling systems.
-    /// <see cref="IDeferredWorkService"/> is owned by <see cref="ArcanumLibModSystem"/> and is only stopped here.
+    /// Stops the performance and scheduling systems of this side.
+    /// <see cref="IDeferredWorkService"/> is owned by <see cref="ArcanumLibModSystem"/>; only this side's scheduler
+    /// is stopped here, so in singleplayer the other side keeps its deferred work.
     /// </summary>
     public override void Dispose()
     {
-        _statCoalescing?.Dispose();
-        ArcanumServices.Unregister<StatCoalescingEngine>(ArcanumServiceScope.Server);
-        ArcanumServices.Unregister<IStatCoalescingEngine>(ArcanumServiceScope.Server);
+        // Only the instances this side created (the client side of a singleplayer game created none),
+        // each disposed exactly once.
+        if (_statCoalescing != null)
+        {
+            Release<StatCoalescingEngine, IStatCoalescingEngine>(_statCoalescing);
+            _statCoalescing = null;
+        }
 
-        _gameTimeScheduler?.Dispose();
-        ArcanumServices.Unregister<GameTimeScheduler>(ArcanumServiceScope.Server);
-        ArcanumServices.Unregister<IGameTimeScheduler>(ArcanumServiceScope.Server);
+        if (_gameTimeScheduler != null)
+        {
+            Release<GameTimeScheduler, IGameTimeScheduler>(_gameTimeScheduler);
+            _gameTimeScheduler = null;
+        }
 
-        ArcanumServices.Get<IDeferredWorkService>()?.Stop();
+        _deferred?.Stop(_side);
+        _deferred = null;
         base.Dispose();
+    }
+
+    private static void Release<TConcrete, TService>(TService owned)
+        where TConcrete : class
+        where TService : class, IDisposable
+    {
+        var registry = ArcanumRuntime.Current?.Services;
+        if (owned is TConcrete concrete) registry?.UnregisterInstance(concrete, ArcanumServiceScope.Server);
+        registry?.UnregisterInstance(owned, ArcanumServiceScope.Server);
+        owned.Dispose();
     }
 }

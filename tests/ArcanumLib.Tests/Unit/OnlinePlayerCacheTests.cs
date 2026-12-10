@@ -96,7 +96,7 @@ public class OnlinePlayerCacheTests : IDisposable
 
     private static IServerPlayer CreatePlayer(string uid)
     {
-        var player = Substitute.For<IServerPlayer>();
+        var player = PlayerSubstitute.For<IServerPlayer>();
         player.PlayerUID.Returns(uid);
         return player;
     }

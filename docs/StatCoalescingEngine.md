@@ -71,6 +71,8 @@ engine.QueueStatUpdates(
 
 ## Notes
 
-- Uses `DeferredWorkService.Coalesce` internally for scheduling.
-- Automatically cleans up when a player disconnects.
-- `StatCoalescingEngine` is a `ModSystem`; it starts and stops automatically.
+- Uses the server's `DeferredWorkService.Coalesce` for scheduling.
+- A disconnecting player's pending stats are applied before they leave, also when they were queued before `IsEnabled` was turned off.
+- Stat and category are kept apart, so either may contain `:`; an empty category is applied as `DefaultCategory`.
+- An update queued while a flush runs (for example by a watched-attribute listener) starts the next batch instead of being lost.
+- `ArcanumPerformanceModSystem` creates, starts and registers the engine on the server (`ArcanumServiceScope.Server`) and disposes it on shutdown.

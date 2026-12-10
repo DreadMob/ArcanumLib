@@ -349,9 +349,7 @@ public class TypedNetworkChannelTests : IDisposable
 
         channel.SendToPlayers(packet, new[] { p1, p2, p3 });
 
-        serverNetwork.Received(1).SendPacket(packet, p1);
-        serverNetwork.Received(1).SendPacket(packet, p2);
-        serverNetwork.Received(1).SendPacket(packet, p3);
+        Assert.Equal(new[] { p1, p2, p3 }, Recipients(serverNetwork, packet));
     }
 
     [Fact]
@@ -388,8 +386,7 @@ public class TypedNetworkChannelTests : IDisposable
         var playersWithNull = new List<IServerPlayer> { p1, null! };
         channel.SendToPlayers(packet, playersWithNull);
 
-        serverNetwork.Received(1).SendPacket(packet, p1);
-        serverNetwork.DidNotReceive().SendPacket(Arg.Any<TestPacket>(), Arg.Is<IServerPlayer>(x => x == null!));
+        Assert.Equal(new[] { p1 }, Recipients(serverNetwork, packet));
     }
 
     [Fact]
@@ -451,9 +448,7 @@ public class TypedNetworkChannelTests : IDisposable
             var packet = new TestPacket { Value = 42 };
             channel.SendToAllExcept(packet, p2);
 
-            serverNetwork.Received(1).SendPacket(packet, p1);
-            serverNetwork.DidNotReceive().SendPacket(packet, p2);
-            serverNetwork.Received(1).SendPacket(packet, p3);
+            Assert.Equal(new[] { p1, p3 }, Recipients(serverNetwork, packet));
         }
         finally
         {
@@ -482,8 +477,7 @@ public class TypedNetworkChannelTests : IDisposable
             var packet = new TestPacket { Value = 42 };
             channel.SendToAllExcept(packet, null);
 
-            serverNetwork.Received(1).SendPacket(packet, p1);
-            serverNetwork.Received(1).SendPacket(packet, p2);
+            Assert.Equal(new[] { p1, p2 }, Recipients(serverNetwork, packet));
         }
         finally
         {
@@ -520,6 +514,19 @@ public class TypedNetworkChannelTests : IDisposable
 
     // ─── Helpers ───────────────────────────────────────────────────
 
+    /// <summary>
+    /// Every player that received <paramref name="packet"/>, in order, across all SendPacket calls. Multi-player
+    /// sends use one call with all recipients, so per-player Received() checks would not match.
+    /// </summary>
+    private static List<IServerPlayer> Recipients(IServerNetworkChannel channel, object packet)
+    {
+        return channel.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(IServerNetworkChannel.SendPacket))
+            .Where(c => c.GetArguments().Length == 2 && ReferenceEquals(c.GetArguments()[0], packet))
+            .SelectMany(c => c.GetArguments()[1] as IServerPlayer[] ?? Array.Empty<IServerPlayer>())
+            .ToList();
+    }
+
     private static ICoreServerAPI CreateServerApi(params IServerPlayer[] players)
     {
         var sapi = Substitute.For<ICoreServerAPI>();
@@ -552,7 +559,7 @@ public class TypedNetworkChannelTests : IDisposable
 
     private static IServerPlayer CreatePlayer(string uid)
     {
-        var player = Substitute.For<IServerPlayer>();
+        var player = PlayerSubstitute.For<IServerPlayer>();
         player.PlayerUID.Returns(uid);
         return player;
     }

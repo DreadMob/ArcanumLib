@@ -16,10 +16,12 @@ public sealed class ArcanumServiceRegistry : IDisposable
 {
     private readonly Dictionary<(Type, ArcanumServiceScope), object> _services = new();
     private readonly object _syncLock = new();
+    private readonly HashSet<object> _disposing = new(ReferenceEqualityComparer.Instance);
     private bool _disposed;
 
     /// <summary>
     /// Registers or replaces a service of type <typeparamref name="T" /> in the given <paramref name="scope" />.
+    /// A replaced instance is disposed unless it is still registered under another type or scope.
     /// </summary>
     /// <typeparam name="T">The service type.</typeparam>
     /// <param name="service">The service instance to register.</param>
@@ -41,6 +43,7 @@ public sealed class ArcanumServiceRegistry : IDisposable
             }
 
             _services[key] = service;
+            if (previous != null && IsRegisteredLocked(previous)) previous = null;
         }
 
         if (previous != null && !ReferenceEquals(previous, service))
@@ -51,6 +54,9 @@ public sealed class ArcanumServiceRegistry : IDisposable
 
     /// <summary>
     /// Removes the registered service of type <typeparamref name="T" /> from the given <paramref name="scope" /> and disposes it if it is disposable.
+    /// An instance that is still registered under another type or scope (for example as both its concrete type and
+    /// its interface) is disposed once, when its last registration is removed. An instance whose own
+    /// <see cref="IDisposable.Dispose" /> unregisters itself is not disposed again.
     /// </summary>
     /// <typeparam name="T">The service type.</typeparam>
     /// <param name="scope">The scope to remove the service from.</param>
@@ -61,14 +67,47 @@ public sealed class ArcanumServiceRegistry : IDisposable
         {
             _services.TryGetValue((typeof(T), scope), out removed);
             _services.Remove((typeof(T), scope));
+            if (removed != null && IsRegisteredLocked(removed)) removed = null;
         }
         TryDispose(removed);
     }
 
     /// <summary>
-    /// Returns the registered service of type <typeparamref name="T" /> from the requested <paramref name="scope" />, or null.
-    /// If <paramref name="scope" /> is <c>null</c>, any scope is accepted and the first match is returned.
+    /// Removes the registration of type <typeparamref name="T" /> in <paramref name="scope" /> only when it is
+    /// <paramref name="instance" />, without disposing it. Used by services that unregister themselves from their own
+    /// <see cref="IDisposable.Dispose" />, so a newer instance registered in their place is left alone.
     /// </summary>
+    internal bool UnregisterInstance<T>(T instance, ArcanumServiceScope scope = ArcanumServiceScope.Global) where T : class
+    {
+        lock (_syncLock)
+        {
+            var key = (typeof(T), scope);
+            if (!_services.TryGetValue(key, out var current) || !ReferenceEquals(current, instance)) return false;
+            _services.Remove(key);
+            return true;
+        }
+    }
+
+    private bool IsRegisteredLocked(object service)
+    {
+        foreach (var value in _services.Values)
+        {
+            if (ReferenceEquals(value, service)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Returns the registered service of type <typeparamref name="T" /> from the requested <paramref name="scope" />, or null.
+    /// If <paramref name="scope" /> is <c>null</c>, any scope is accepted and the first match is returned,
+    /// searching <see cref="ArcanumServiceScope.Global" />, <see cref="ArcanumServiceScope.Server" />,
+    /// <see cref="ArcanumServiceScope.Client" />, then <see cref="ArcanumServiceScope.World" />.
+    /// </summary>
+    /// <remarks>
+    /// In singleplayer the client and the server share one runtime, so an unscoped lookup from client code can
+    /// return the server's instance of a service that both sides register. Use <see cref="GetForSide{T}" /> when
+    /// the calling side matters.
+    /// </remarks>
     /// <typeparam name="T">The service type.</typeparam>
     /// <param name="scope">The scope to search, or <c>null</c> to search all scopes.</param>
     /// <returns>The registered service instance, or <c>null</c> if no service is registered.</returns>
@@ -86,6 +125,47 @@ public sealed class ArcanumServiceRegistry : IDisposable
                 if (_services.TryGetValue((typeof(T), s), out var service))
                 {
                     return (T)service;
+                }
+            }
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Returns the registered service of type <typeparamref name="T" /> visible to <paramref name="side" />:
+    /// the side's own scope (<see cref="ArcanumServiceScope.Client" /> or <see cref="ArcanumServiceScope.Server" />)
+    /// first, then <see cref="ArcanumServiceScope.Global" />, then <see cref="ArcanumServiceScope.World" />.
+    /// The other side's scope is never searched; for <see cref="EnumAppSide.Universal" /> only Global and World are.
+    /// </summary>
+    /// <typeparam name="T">The service type.</typeparam>
+    /// <param name="side">The side the caller runs on.</param>
+    /// <returns>The registered service instance, or <c>null</c> if none is visible to the side.</returns>
+    public T? GetForSide<T>(EnumAppSide side) where T : class
+        => (T?)GetForSide(typeof(T), side);
+
+    /// <summary>
+    /// Returns the registered service of the given <paramref name="type" /> visible to <paramref name="side" />.
+    /// See <see cref="GetForSide{T}" /> for the search order.
+    /// </summary>
+    /// <param name="type">The service type.</param>
+    /// <param name="side">The side the caller runs on.</param>
+    /// <returns>The registered service instance, or <c>null</c> if none is visible to the side.</returns>
+    public object? GetForSide(Type type, EnumAppSide side)
+    {
+        if (type == null) throw new ArgumentNullException(nameof(type));
+        var scopes = side switch
+        {
+            EnumAppSide.Server => new[] { ArcanumServiceScope.Server, ArcanumServiceScope.Global, ArcanumServiceScope.World },
+            EnumAppSide.Client => new[] { ArcanumServiceScope.Client, ArcanumServiceScope.Global, ArcanumServiceScope.World },
+            _ => new[] { ArcanumServiceScope.Global, ArcanumServiceScope.World }
+        };
+        lock (_syncLock)
+        {
+            foreach (var s in scopes)
+            {
+                if (_services.TryGetValue((type, s), out var service))
+                {
+                    return service;
                 }
             }
             return null;
@@ -222,15 +302,24 @@ public sealed class ArcanumServiceRegistry : IDisposable
         Shutdown();
     }
 
-    private static void TryDispose(object? service)
+    private void TryDispose(object? service)
     {
-        if (service is IDisposable disposable)
+        if (service is not IDisposable disposable) return;
+
+        // A service whose Dispose unregisters itself re-enters here: dispose it once.
+        lock (_syncLock)
         {
-            try { disposable.Dispose(); }
-            catch (Exception ex)
-            {
-                StaticLogSink.Log($"[ArcanumLib] Service disposal failed: {ex.Message}");
-            }
+            if (!_disposing.Add(service)) return;
+        }
+
+        try { disposable.Dispose(); }
+        catch (Exception ex)
+        {
+            StaticLogSink.Log($"[ArcanumLib] Service disposal failed: {ex.Message}");
+        }
+        finally
+        {
+            lock (_syncLock) _disposing.Remove(service);
         }
     }
 }

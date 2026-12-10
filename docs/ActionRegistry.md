@@ -100,7 +100,9 @@ else
 | `Execute(ActionDescriptor, context)` | Executes with cooldown and permission checks. |
 | `GetRemainingCooldown(entityId, actionId)` | Returns remaining cooldown in ms (uses `ArcanumServices` API time). |
 | `GetRemainingCooldown(entityId, actionId, sapi)` | Returns remaining cooldown using the provided server API. |
-| `ClearCooldowns(entityId)` | Clears cooldowns for a player. |
+| `GetRemainingCooldown(playerUid, actionId, sapi)` | Returns remaining cooldown of a player by UID (`ActionExecutorService`). |
+| `ClearCooldowns(entityId)` | Clears cooldowns for the player of that entity. |
+| `ClearCooldowns(playerUid)` | Clears cooldowns for a player by UID (`ActionExecutorService`). |
 
 ### ActionDescriptor
 
@@ -164,6 +166,6 @@ ActionResult result = executor.Execute(descriptor, context);
 
 - `ActionRegistryService` and `ActionExecutorService` are registered in `ArcanumServices` (Server scope) by `ArcanumDataModSystem` during `StartServerSide`. They have no tick listeners, so an unused registry costs two small objects; `/arcanum diagnose` treats them as optional.
 - The registry is thread-safe (locked).
-- Cooldowns are per-player per-action-id, tracked server-side, and use `World.ElapsedMilliseconds`.
+- Cooldowns are per-player per-action-id, keyed by `PlayerUID`, tracked server-side, and use `World.ElapsedMilliseconds`. They survive a reconnect (a new player entity); on disconnect only the player's expired cooldowns are dropped. Entity-id methods resolve the entity to the player who last acted with it.
 - `ArcanumDataModSystem.Dispose()` unregisters the services on world unload.
 - Handlers should not throw; exceptions are caught and returned as `Failed`.
