@@ -43,6 +43,7 @@ PlayerZoneTracker.Unregister("arena-1");
 - Global events `PlayerEntered` / `PlayerExited` (`zoneId`, player) fire for every zone; they are emptied when the server stops.
 - `TickIntervalMs` (default 1000) sets the update rate (read when the first zone is registered); `ForceUpdate()` runs one now.
 - The tick listener runs only while at least one zone is registered.
+- `Register` / `Unregister` before the tracker's `StartServerSide` (another mod's `Start`, a lower `ExecuteOrder`) queue the zone and its removal; queued zones become active when the tracker starts. Zones still queued from a previous world are dropped when the next world creates the tracker.
 
 ## PlayerProximityTracker
 

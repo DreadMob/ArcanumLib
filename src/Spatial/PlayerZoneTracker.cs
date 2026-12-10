@@ -167,6 +167,8 @@ public readonly record struct BoxZoneShape : IZoneShape
 /// Server-side tracker for player presence in 3D zones. Other mods can register
 /// zones and receive enter/exit callbacks without per-mod tick listeners.
 /// The tick listener runs only while at least one zone is registered.
+/// Zones registered before the server side starts are queued and become active in
+/// <see cref="StartServerSide" />; an unregister before that removes the queued zone.
 /// </summary>
 public class PlayerZoneTracker : ModSystem
 {
@@ -181,6 +183,19 @@ public class PlayerZoneTracker : ModSystem
     private readonly Dictionary<BlockPos, HashSet<string>> _chunkIndex = new();
     private readonly Dictionary<string, HashSet<string>> _playersInZone = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _lastZonesByPlayer = new(StringComparer.OrdinalIgnoreCase);
+
+    // Zones registered while no tracker runs, in registration order; activated by StartServerSide.
+    private static readonly object PendingLock = new();
+    private static readonly List<PendingZone> _pending = new();
+
+    /// <summary>
+    /// Creates the tracker. The mod loader creates every mod system before any of them starts, so zones still queued
+    /// at this point belong to a previous world and are dropped.
+    /// </summary>
+    public PlayerZoneTracker()
+    {
+        lock (PendingLock) _pending.Clear();
+    }
 
     /// <summary>
     /// Interval between internal updates in milliseconds. Lower values are more
@@ -208,6 +223,15 @@ public class PlayerZoneTracker : ModSystem
         _sapi = api;
         _instance = this;
         api.Event.PlayerLeave += OnPlayerLeave;
+
+        List<PendingZone> queued;
+        lock (PendingLock)
+        {
+            queued = new List<PendingZone>(_pending);
+            _pending.Clear();
+        }
+        foreach (var z in queued)
+            RegisterZone(z.ZoneId, z.Shape, z.Data, z.OnEnter, z.OnStayed, z.OnExit);
     }
 
     /// <summary>True while the tick listener is registered (tests).</summary>
@@ -244,6 +268,7 @@ public class PlayerZoneTracker : ModSystem
 
         _playersInZone.Clear();
         _lastZonesByPlayer.Clear();
+        lock (PendingLock) _pending.Clear();
         // static events outlive the world: a handler left by a mod would run on the next world with dead objects
         PlayerEntered = null;
         PlayerExited = null;
@@ -254,6 +279,7 @@ public class PlayerZoneTracker : ModSystem
 
     /// <summary>
     /// Registers a new zone. If <paramref name="zoneId" /> already exists, it is replaced.
+    /// Before the server side starts the zone is queued and becomes active when the tracker starts.
     /// </summary>
     /// <param name="zoneId">Unique zone identifier.</param>
     /// <param name="shape">Zone geometry and dimension.</param>
@@ -263,18 +289,38 @@ public class PlayerZoneTracker : ModSystem
     /// <param name="onExit">Optional callback when a player leaves.</param>
     public static void Register(string zoneId, IZoneShape shape, object? data = null, Action<IServerPlayer>? onEnter = null, Action<IServerPlayer>? onStayed = null, Action<IServerPlayer>? onExit = null)
     {
-        if (_instance == null) return;
-        _instance.RegisterZone(zoneId, shape, data, onEnter, onStayed, onExit);
+        var tracker = _instance;
+        if (tracker != null)
+        {
+            tracker.RegisterZone(zoneId, shape, data, onEnter, onStayed, onExit);
+            return;
+        }
+
+        lock (PendingLock)
+        {
+            RemovePending(zoneId);
+            _pending.Add(new PendingZone(zoneId, shape, data, onEnter, onStayed, onExit));
+        }
     }
 
     /// <summary>
-    /// Removes a zone and clears all tracked players for it.
+    /// Removes a zone and clears all tracked players for it. Before the server side starts it removes the queued zone.
     /// </summary>
     /// <param name="zoneId">The unique zone identifier.</param>
     public static void Unregister(string zoneId)
     {
-        _instance?._Unregister(zoneId);
+        var tracker = _instance;
+        if (tracker != null)
+        {
+            tracker._Unregister(zoneId);
+            return;
+        }
+
+        lock (PendingLock) RemovePending(zoneId);
     }
+
+    private static void RemovePending(string zoneId) =>
+        _pending.RemoveAll(z => string.Equals(z.ZoneId, zoneId, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Returns true if the player is currently inside the given zone.
@@ -507,6 +553,8 @@ public class PlayerZoneTracker : ModSystem
             }
         }
     }
+
+    private sealed record PendingZone(string ZoneId, IZoneShape Shape, object? Data, Action<IServerPlayer>? OnEnter, Action<IServerPlayer>? OnStayed, Action<IServerPlayer>? OnExit);
 
     private sealed class TrackedZone
     {

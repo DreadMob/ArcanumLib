@@ -118,7 +118,8 @@ namespace ArcanumLib.Boards
         /// <summary>
         /// Gives the escrowed stacks to the claimer. A stack that cannot be read right now (for example its mod is
         /// missing) is kept for the claimer and handed out by <see cref="ContractBoard.DeliverPendingReturns" /> once it
-        /// resolves; on a board whose state has no pending returns it stays in the escrow.
+        /// resolves; on a board whose state has no pending returns it stays in the escrow and the contract stays on the
+        /// board, so the claimer's next <see cref="ContractBoard.Collect" /> hands it out.
         /// </summary>
         public void Payout(BoardContract contract, IServerPlayer player)
         {

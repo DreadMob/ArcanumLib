@@ -19,6 +19,8 @@ public class PlayerZoneTrackerTests : IDisposable
     private readonly IServerPlayer _player;
     private readonly EntityPlayer _entity = new();
 
+    private readonly ICoreServerAPI _sapi;
+
     public PlayerZoneTrackerTests()
     {
         ArcanumRuntime.Activate();
@@ -32,6 +34,7 @@ public class PlayerZoneTrackerTests : IDisposable
         world.ReturnsForAll<IPlayer>(_player);
         world.AllOnlinePlayers.Returns(new IPlayer[] { _player });
         sapi.World.Returns(world);
+        _sapi = sapi;
         _tracker.StartServerSide(sapi);
     }
 
@@ -97,5 +100,70 @@ public class PlayerZoneTrackerTests : IDisposable
         PlayerZoneTracker.ForceUpdate();
 
         Assert.Equal(new[] { "enter", "exit" }, events);
+    }
+
+    /// <summary>Stops the started tracker and returns a fresh one that is created but not yet started.</summary>
+    private PlayerZoneTracker NewUnstartedTracker()
+    {
+        _tracker.Dispose();
+        return new PlayerZoneTracker();
+    }
+
+    [Fact]
+    public void Register_BeforeStart_ZoneBecomesActiveWhenTheTrackerStarts()
+    {
+        var tracker = NewUnstartedTracker();
+        var events = new List<string>();
+        PlayerZoneTracker.Register("early", new SphereZoneShape { Center = new Vec3d(0, 0, 0), Radius = 4 },
+            onEnter: _ => events.Add("enter"));
+
+        tracker.StartServerSide(_sapi);
+        PlayerZoneTracker.ForceUpdate();
+
+        Assert.True(PlayerZoneTracker.IsPlayerInZone("uid", "early"));
+        Assert.Equal(new[] { "enter" }, events);
+        tracker.Dispose();
+    }
+
+    [Fact]
+    public void Unregister_BeforeStart_RemovesTheQueuedZone()
+    {
+        var tracker = NewUnstartedTracker();
+        PlayerZoneTracker.Register("early", new SphereZoneShape { Center = new Vec3d(0, 0, 0), Radius = 4 });
+        PlayerZoneTracker.Unregister("EARLY");
+
+        tracker.StartServerSide(_sapi);
+        PlayerZoneTracker.ForceUpdate();
+
+        Assert.False(PlayerZoneTracker.IsPlayerInZone("uid", "early"));
+        tracker.Dispose();
+    }
+
+    [Fact]
+    public void Register_BeforeStart_SameIdTwice_TheLaterShapeWins()
+    {
+        var tracker = NewUnstartedTracker();
+        PlayerZoneTracker.Register("early", new SphereZoneShape { Center = new Vec3d(500, 0, 0), Radius = 4 });
+        PlayerZoneTracker.Register("early", new SphereZoneShape { Center = new Vec3d(0, 0, 0), Radius = 4 });
+
+        tracker.StartServerSide(_sapi);
+        PlayerZoneTracker.ForceUpdate();
+
+        Assert.True(PlayerZoneTracker.IsPlayerInZone("uid", "early"));
+        tracker.Dispose();
+    }
+
+    [Fact]
+    public void QueuedZones_FromAPreviousWorld_AreDroppedByANewTracker()
+    {
+        _tracker.Dispose();
+        PlayerZoneTracker.Register("stale", new SphereZoneShape { Center = new Vec3d(0, 0, 0), Radius = 4 });
+
+        var tracker = new PlayerZoneTracker();
+        tracker.StartServerSide(_sapi);
+        PlayerZoneTracker.ForceUpdate();
+
+        Assert.False(PlayerZoneTracker.IsPlayerInZone("uid", "stale"));
+        tracker.Dispose();
     }
 }

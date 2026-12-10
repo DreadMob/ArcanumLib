@@ -23,11 +23,12 @@ nav_order: 44
 
 Events: `Posted`, `Accepted`, `Abandoned`, `Completed` (also after an accepted service), `Collected`, `Cancelled`, `Expired`, `Disputed` (`e.Reason`) and `Resolved` (`e.Reason`, `e.Paid`) for a tribunal or moderation log.
 
-A refund for an offline author goes to `BoardOptions.OfflineRefund`; boards created by the registry keep it and hand it out when the author joins.
+A refund for an offline author goes to `BoardOptions.OfflineRefund`; boards created by the registry keep it and hand it out when the author joins. `OfflineRefund` also receives escrow stacks whose contract is gone (see below).
 
 ### Escrow and failures
 
-- A stack leaves the escrow only once it is handed over. A stack that does not resolve (its mod is missing) stays: for the claimer it goes to the board's pending returns (given on join once it resolves), for the author to the offline refund; on a board without pending returns it stays in the escrow. A delivery that throws keeps every stack not yet handed over, and the error is logged.
+- A stack leaves the escrow only once it is handed over. A stack that does not resolve (its mod is missing) stays: for the claimer it goes to the board's pending returns (given on join once it resolves), for the author to the offline refund. On a board without pending returns the claimer's stack stays in the escrow and the contract stays `fulfilled`: the reward sources are not paid twice, and the claimer's next `Collect` hands the stack out. A delivery that throws keeps every stack not yet handed over, and the error is logged.
+- Assigning `State` (registry load or a mod's own) hands out escrow entries no contract will deliver: the stacks of a contract whose reward is marked paid go to the claimer's pending returns (the contract is closed when nothing else waits; without pending returns the claimer collects them again), the stacks of a contract no longer on the board go to `OfflineRefund` (with a contract that has only its `Id`) or, without one, stay in escrow with a warning naming the contract. One notification per board logs the counts.
 - Escrowing into a contract that already holds an escrow adds the stacks and their amounts to the listed rewards instead of replacing them.
 - A post that fails after the contract was added (a goal's `OnPosted`, a reward reservation) is rolled back: the contract leaves the board, the author's post cooldown is restored and the escrow goes back. A `Posted` listener that throws after the post is committed is logged and does not undo it.
 - A registry board whose stored state fails to load runs empty and is never saved, so the stored state stays as it was; a copy is written to `<save key>.loadfailed`.

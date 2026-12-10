@@ -228,7 +228,9 @@ namespace ArcanumLib.Boards
 
         /// <summary>
         /// Where an escrowed stack goes when it must be returned to an offline author. Boards of
-        /// <see cref="BoardRegistry" /> keep it for the author until they join.
+        /// <see cref="BoardRegistry" /> keep it for the author until they join. Also receives the stacks of escrow
+        /// entries whose contract is no longer on the board when the state is assigned; that contract carries only its
+        /// <see cref="BoardContract.Id" /> (no author).
         /// </summary>
         public Action<IBoardState, BoardContract, byte[]>? OfflineRefund { get; set; }
 

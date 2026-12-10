@@ -38,11 +38,18 @@ namespace ArcanumLib.Boards
         /// <summary>Opens this board for a player (block click). Default: the ArcanumLib board window.</summary>
         public Action<IServerPlayer>? Opener { get; set; }
 
-        /// <summary>The board's data. Assign after loading it, before the first tick.</summary>
+        /// <summary>
+        /// The board's data. Assign after loading it, before the first tick. Assigning it hands out escrow entries
+        /// that no contract will deliver any more (see <see cref="RecoverOrphanedEscrow" />).
+        /// </summary>
         public IBoardState State
         {
             get => state;
-            set => state = value ?? throw new ArgumentNullException(nameof(value));
+            set
+            {
+                state = value ?? throw new ArgumentNullException(nameof(value));
+                RecoverOrphanedEscrow();
+            }
         }
 
         /// <summary>Any change of the board (for windows to refresh).</summary>
@@ -650,7 +657,8 @@ namespace ArcanumLib.Boards
 
         /// <summary>
         /// From a fulfilled player contract: the author collects what the goal delivered, the claimer collects the
-        /// reward. The contract leaves the board when both are done.
+        /// reward. The contract leaves the board when both are done. Escrowed stacks that could not be handed out and
+        /// have no pending returns to go to stay with the contract; the claimer's next collect hands them out.
         /// </summary>
         public string? Collect(IServerPlayer player, string? contractId)
         {
@@ -677,8 +685,16 @@ namespace ArcanumLib.Boards
             }
             else if (contract.Source == BoardSources.Player && contract.ClaimedByUid == player.PlayerUID)
             {
-                PayClaimer(contract, player);
-                contract.SetData(RewardPaidKey, "1");
+                if (contract.GetData(RewardPaidKey) != null)
+                {
+                    // Reward sources are paid already; only escrowed stacks an earlier collect could not hand out remain.
+                    Escrow.Payout(contract, player);
+                }
+                else
+                {
+                    PayClaimer(contract, player);
+                    contract.SetData(RewardPaidKey, "1");
+                }
             }
             else
             {
@@ -686,8 +702,9 @@ namespace ArcanumLib.Boards
             }
 
             bool authorDone = !delivers || contract.PendingItemStackBytes == null;
-            bool rewardDone = contract.GetData(RewardPaidKey) != null
-                || (!Escrow.Holds(contract) && !RewardSources.Any(s => s.Holds(this, contract)));
+            // Escrowed stacks still held keep the contract on the board, so the claimer can collect them again.
+            bool rewardDone = !Escrow.Holds(contract)
+                && (contract.GetData(RewardPaidKey) != null || !RewardSources.Any(s => s.Holds(this, contract)));
             if (authorDone && rewardDone)
             {
                 contract.State = BoardStates.Completed;
@@ -697,6 +714,64 @@ namespace ArcanumLib.Boards
             Collected?.Invoke(new BoardContractEvent(this, contract, player));
             NotifyChanged();
             return null;
+        }
+
+        /// <summary>
+        /// Hands out escrow entries no contract will deliver: an entry of a contract whose reward is marked paid goes to
+        /// the claimer's pending returns (own <see cref="BoardState" /> only; otherwise the claimer's next
+        /// <see cref="Collect" /> hands it out), an entry whose contract is no longer on the board goes to
+        /// <see cref="BoardOptions.OfflineRefund" /> (with a contract carrying only the id) or, without one, stays in
+        /// escrow with a warning. Logs one notification with the counts when anything was found.
+        /// </summary>
+        internal void RecoverOrphanedEscrow()
+        {
+            var escrow = state.EscrowStacksByContract;
+            if (escrow == null || escrow.Count == 0) return;
+
+            var own = state as BoardState;
+            int toClaimers = 0, toSink = 0, kept = 0, closed = 0;
+            foreach (var id in escrow.Keys.ToList())
+            {
+                var stacks = escrow[id];
+                if (stacks == null || stacks.Count == 0)
+                {
+                    escrow.Remove(id);
+                    continue;
+                }
+
+                var contract = state.Contracts?.Find(c => c.Id == id);
+                if (contract != null)
+                {
+                    if (contract.GetData(RewardPaidKey) == null || own == null || contract.ClaimedByUid == null) continue;
+                    foreach (var bytes in stacks) KeepPending(contract.ClaimedByUid, bytes);
+                    toClaimers += stacks.Count;
+                    escrow.Remove(id);
+                    if (contract.State == BoardStates.Fulfilled && contract.PendingItemStackBytes == null)
+                    {
+                        contract.State = BoardStates.Completed;
+                        state.Contracts!.Remove(contract);
+                        closed++;
+                    }
+                    continue;
+                }
+
+                if (Options.OfflineRefund != null)
+                {
+                    var gone = new BoardContract { Id = id, Source = BoardSources.Player };
+                    foreach (var bytes in stacks) Options.OfflineRefund(state, gone, bytes);
+                    toSink += stacks.Count;
+                    escrow.Remove(id);
+                    continue;
+                }
+
+                kept += stacks.Count;
+                Sapi.Logger.Warning("[Boards] Board {0}: {1} escrowed stack(s) of contract {2}, which is no longer on the board, have no known owner and stay in escrow.",
+                    Key, stacks.Count, id);
+            }
+
+            if (toClaimers + toSink + kept == 0) return;
+            Sapi.Logger.Notification("[Boards] Board {0}: orphaned escrow recovered: {1} stack(s) to claimers' pending returns ({2} contract(s) closed), {3} to the offline refund sink, {4} kept without a known owner.",
+                Key, toClaimers, closed, toSink, kept);
         }
 
         // --------------------------------------------------------------------
