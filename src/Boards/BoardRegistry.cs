@@ -482,6 +482,11 @@ namespace ArcanumLib.Boards
         {
             if (sapi != null)
             {
+                // A graceful shutdown disposes the mod systems before the engine's last world save, so a GameWorldSave
+                // handler removed here never runs for it: store the boards now, or every change since the last
+                // autosave is lost on restart while the money they hold stays in the escrow.
+                try { SaveOwned(); }
+                catch (Exception ex) { sapi.Logger.Error("[Boards] Saving boards on shutdown failed: {0}", ex); }
                 sapi.Event.SaveGameLoaded -= OnSaveGameLoaded;
                 sapi.Event.GameWorldSave -= SaveOwned;
                 sapi.Event.PlayerJoin -= OnPlayerJoin;
