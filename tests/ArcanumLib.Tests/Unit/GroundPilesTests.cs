@@ -52,7 +52,9 @@ public class GroundPilesTests
     /// <summary>The mesh hook reads the cache key of any display. Bound to ground storage's override it threw on every
     /// shelf and display case ("does not match target type"), so patterns put there were invisible.</summary>
     [Theory]
-    [InlineData(typeof(BlockEntityShelf))]
+#if !VS123
+    [InlineData(typeof(BlockEntityShelf))] // 1.23: shelves are no longer block entity displays (BlockEntityShelf : BlockEntity)
+#endif
     [InlineData(typeof(BlockEntityDisplayCase))]
     public void Mesh_Key_Is_Read_On_Shelves_And_Cases(System.Type display)
     {
