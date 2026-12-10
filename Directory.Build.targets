@@ -1,0 +1,18 @@
+<Project>
+  <!--
+    Game version switch. Reads the version of the VintagestoryAPI.dll this project compiles against
+    ($(VINTAGE_STORY)) and defines VS123 when it is 1.23 or newer, so code can use
+    #if VS123 ... #else ... #endif where the two game versions need different source.
+    Building against 1.22.x leaves VS123 undefined: the output is the same as without this file.
+  -->
+  <Target Name="DetectVintageStoryVersion" BeforeTargets="BeforeBuild;CoreCompile" Condition="'$(VINTAGE_STORY)' != '' And Exists('$(VINTAGE_STORY)/VintagestoryAPI.dll')">
+    <GetAssemblyIdentity AssemblyFiles="$(VINTAGE_STORY)/VintagestoryAPI.dll">
+      <Output TaskParameter="Assemblies" ItemName="_VintageStoryApiIdentity" />
+    </GetAssemblyIdentity>
+    <PropertyGroup>
+      <VintageStoryApiVersion>@(_VintageStoryApiIdentity->'%(Version)')</VintageStoryApiVersion>
+      <DefineConstants Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(VintageStoryApiVersion)', '1.23'))">$(DefineConstants);VS123</DefineConstants>
+    </PropertyGroup>
+    <Message Importance="normal" Text="$(MSBuildProjectName): Vintage Story API $(VintageStoryApiVersion)" />
+  </Target>
+</Project>
