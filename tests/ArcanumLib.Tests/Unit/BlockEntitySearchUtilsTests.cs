@@ -4,11 +4,23 @@ using NSubstitute;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
 using Xunit;
+#if VS123
+using BeKey = System.Int32;
+#else
+using BeKey = Vintagestory.API.MathTools.BlockPos;
+#endif
 
 namespace ArcanumLib.Tests.Unit;
 
 public class BlockEntitySearchUtilsTests
 {
+    // Chunk block entities are keyed by BlockPos in 1.22 and by a packed index in 1.23; the tests only use the values.
+#if VS123
+    private static int K(int x, int y, int z) => (y * 32 + z) * 32 + x;
+#else
+    private static BlockPos K(int x, int y, int z) => new BlockPos(x, y, z);
+#endif
+
     [Fact]
     public void CountBlockEntities_MatchesPredicate()
     {
@@ -18,10 +30,10 @@ public class BlockEntitySearchUtilsTests
         var be1 = Substitute.For<BlockEntity>();
         var be2 = Substitute.For<BlockEntity>();
 
-        chunk.BlockEntities.Returns(new Dictionary<BlockPos, BlockEntity>
+        chunk.BlockEntities.Returns(new Dictionary<BeKey, BlockEntity>
         {
-            [new BlockPos(0, 0, 0)] = be1,
-            [new BlockPos(1, 0, 0)] = be2
+            [K(0, 0, 0)] = be1,
+            [K(1, 0, 0)] = be2
         });
 
         blockAccessor.GetChunkAtBlockPos(Arg.Any<BlockPos>()).Returns(chunk);
@@ -49,14 +61,14 @@ public class BlockEntitySearchUtilsTests
         var chunk1 = Substitute.For<IWorldChunk>();
         var chunk2 = Substitute.For<IWorldChunk>();
 
-        chunk1.BlockEntities.Returns(new Dictionary<BlockPos, BlockEntity>
+        chunk1.BlockEntities.Returns(new Dictionary<BeKey, BlockEntity>
         {
-            [new BlockPos(0, 0, 0)] = Substitute.For<BlockEntity>()
+            [K(0, 0, 0)] = Substitute.For<BlockEntity>()
         });
 
-        chunk2.BlockEntities.Returns(new Dictionary<BlockPos, BlockEntity>
+        chunk2.BlockEntities.Returns(new Dictionary<BeKey, BlockEntity>
         {
-            [new BlockPos(40, 0, 0)] = Substitute.For<BlockEntity>()
+            [K(40, 0, 0)] = Substitute.For<BlockEntity>()
         });
 
         blockAccessor.GetChunkAtBlockPos(Arg.Any<BlockPos>()).Returns(callInfo =>
