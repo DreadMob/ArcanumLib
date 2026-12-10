@@ -17,6 +17,7 @@ namespace ArcanumLib.Core;
 public class ArcanumDataModSystem : ModSystem
 {
     private ICoreServerAPI? _sapi;
+    private ModDataStoreRegistry? _storeRegistry;
 
     /// <summary>
     /// Determines whether this system should load on the given side.
@@ -36,7 +37,7 @@ public class ArcanumDataModSystem : ModSystem
         _sapi = sapi;
 
         // Register the data-store registry so ModDataStore facade calls resolve it.
-        var storeRegistry = new ModDataStoreRegistry();
+        var storeRegistry = _storeRegistry = new ModDataStoreRegistry();
         ArcanumServices.Register<ModDataStoreRegistry>(storeRegistry, ArcanumServiceScope.Server);
 
         sapi.Event.SaveGameLoaded += OnSaveGameLoaded;
@@ -88,6 +89,15 @@ public class ArcanumDataModSystem : ModSystem
         ArcanumServices.Unregister<IActionExecutorService>(ArcanumServiceScope.Server);
         ArcanumServices.Unregister<ActionRegistryService>(ArcanumServiceScope.Server);
         ArcanumServices.Unregister<IActionRegistryService>(ArcanumServiceScope.Server);
+
+        // A graceful shutdown disposes mod systems before the engine's last world save, so the GameWorldSave handler
+        // removed above never runs for it: store every ModDataStore now, or all changes since the last autosave are lost.
+        if (_sapi != null)
+        {
+            // the registry is held here: other systems may already have cleared the service lookup
+            try { _storeRegistry?.SaveAll(_sapi); }
+            catch (Exception ex) { _sapi.Logger.Error("[ArcanumLib] Saving mod data stores on shutdown failed: {0}", ex); }
+        }
 
         ArcanumServices.Unregister<ModDataStoreRegistry>(ArcanumServiceScope.Server);
 

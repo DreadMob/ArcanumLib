@@ -144,7 +144,8 @@ public class ArcanumLibModSystem : ModSystem
     {
         ArcanumLifecycle.Register("ImageIconCache", () => { }, ImageIconCache.Dispose);
         ArcanumLifecycle.Register("CollectibleNameResolver", () => { }, CollectibleNameResolver.Clear);
-        ArcanumLifecycle.Register("ModDataStore", () => { }, ModDataStore.Clear);
+        // teardown runs on shutdown before the engine's last world save: store what changed since the last save, then clear
+        ArcanumLifecycle.Register("ModDataStore", () => { }, () => { ModDataStore.SaveAll(); ModDataStore.Clear(); });
         ArcanumLifecycle.Register("CustomIconRegistry", () => { }, CustomIconRegistry.Clear);
         // outlines are keyed by collectible ids the server assigned; another world numbers items differently
         ArcanumLifecycle.Register("GuiItemFit", () => { }, Gui.Controls.GuiItemFit.Clear);
