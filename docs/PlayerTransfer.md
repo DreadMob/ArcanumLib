@@ -57,3 +57,41 @@ Shared by every participant, so "combine two accounts" means the same everywhere
 Helpers: `MergeTree(target, source)` for tree attributes, `MergeValues(target, source)` for any serializable type, `MoveEntry(dict, from, to, merge?)`, `MoveEntryInEach(outer, from, to)` (per-encounter → per-player maps), `MoveMember(set, from, to)`.
 
 Values where lower is better (best times) or that must not add (unlock times, lockouts, dialogue flags) need an explicit merge function.
+
+## World-to-world passports (`/arcanum passport`)
+
+The account transfer above works inside one world. For a **new world** the old world writes one passport file per
+player and the new world reads them back (`ArcanumLib.PlayerTransfer.Passport`).
+
+```
+ModData/alegacy-transfer/<exportId>/manifest.json   list of players, source world, SHA-256 of each file
+ModData/alegacy-transfer/<exportId>/<uid>.json      the passport: sections with id, category, version, data
+ModData/alegacy-transfer/live/<world>/<uid>.json    refreshed at logout and world save (fallback copy)
+ModConfig/alegacy-transfer-policy.json              mode per category + per-player overrides
+```
+
+| Command (controlserver) | What it does |
+|---|---|
+| `/arcanum passport export [player]` | Old world: passports of everyone who ever joined (or one). Reads only. The character of an offline player comes from the savegame record (`OfflinePlayerReader`), else from the live copy. |
+| `/arcanum passport import <exportId> [player\|all]` | New world: dry run — per category, what would be applied, skipped, or was already applied. |
+| `/arcanum passport import <exportId> [player\|all] confirm` | Applies. Mod sections and server-side player data at once; the character part (entity attributes, WorldData) now if the player is online, else at his next join. |
+| `/arcanum passport status [exportId]` | Imported players, who still has to join, failures. |
+| `/arcanum passport policy` | Re-reads and shows the policy, reports unknown mode words. |
+
+What goes into a passport:
+
+- every key registered for the account transfer (entity prefixes and selectors, WorldData keys, CustomPlayerData prefixes) — automatically, one section per category;
+- world-level sections a mod registers: `PlayerPassports.Register<T>(id, category, version, export, import)` or `IPlayerPassportSection`. `export(ctx)` returns the player's data (or null); `import(ctx, data)` applies it with `ctx.Mode` (merge / import) and `ctx.FromVersion` for upgrades. Call it in every `StartServerSide`, like the transfer registrations.
+- `PlayerPassports.SetCategory(keyPrefix, category)` puts registered keys into a category (longest prefix wins, default `progress`); `RegisterEntityAttributeSelector(selector, category)` does the same for selected keys.
+- `PlayerPassports.OnAfterImport((uid, player) => …)` runs once a player's passport is fully applied (player null when he is offline).
+
+Policy modes: `merge` (shared merge rules above, fill-only keys only fill), `import` (the passport wins), `skip` (not
+carried over). Server-side player data (`CustomPlayerData`) lives outside the world and normally survives a world change,
+so for it `merge` only fills missing keys and `skip` **erases** the old world's keys (activity log). Default categories:
+achievements, titles, quests-completed, reputation, runes, cosmetics, playtime, counters, progress → merge;
+moderation, settings → import; records, activity-log, cooldowns, quests-active → skip.
+
+Safety: the ledger in the new world (`arcanumlib/passportledger`) records every applied export/player/section, so running
+an import twice changes nothing (merge would otherwise add numbers twice); a skipped section is not recorded, so a later
+import with another policy can still apply it. A file whose checksum, uid or format does not match is refused. A section
+that throws is recorded as failed and retried by the next import; the others are applied.

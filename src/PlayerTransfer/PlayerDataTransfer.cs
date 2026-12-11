@@ -64,6 +64,7 @@ namespace ArcanumLib.PlayerTransfer
         private static readonly Dictionary<string, bool> Prefixes = new(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, Func<string, string, string>> CustomDataMergers = new(StringComparer.OrdinalIgnoreCase);
         private static readonly List<Func<Vintagestory.API.Datastructures.ITreeAttribute, IEnumerable<string>>> KeySelectors = new();
+        private static readonly Dictionary<Func<Vintagestory.API.Datastructures.ITreeAttribute, IEnumerable<string>>, string> SelectorCategories = new();
         private static readonly HashSet<string> WorldModdataKeys = new(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> CustomDataPrefixes = new(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> ExcludedPrefixes = new(StringComparer.OrdinalIgnoreCase);
@@ -106,6 +107,25 @@ namespace ArcanumLib.PlayerTransfer
             lock (Gate) KeySelectors.Add(selector);
         }
 
+        /// <summary>
+        /// Same as <see cref="RegisterEntityAttributeSelector(Func{Vintagestory.API.Datastructures.ITreeAttribute, IEnumerable{string}})" />,
+        /// and the selected keys belong to <paramref name="passportCategory" /> in a world-to-world passport.
+        /// </summary>
+        public static void RegisterEntityAttributeSelector(Func<Vintagestory.API.Datastructures.ITreeAttribute, IEnumerable<string>> selector, string passportCategory)
+        {
+            if (selector == null) return;
+            lock (Gate)
+            {
+                KeySelectors.Add(selector);
+                if (!string.IsNullOrWhiteSpace(passportCategory)) SelectorCategories[selector] = passportCategory;
+            }
+        }
+
+        internal static string? SelectorCategory(Func<Vintagestory.API.Datastructures.ITreeAttribute, IEnumerable<string>> selector)
+        {
+            lock (Gate) return SelectorCategories.TryGetValue(selector, out var c) ? c : null;
+        }
+
         internal static IReadOnlyList<Func<Vintagestory.API.Datastructures.ITreeAttribute, IEnumerable<string>>> Selectors { get { lock (Gate) return KeySelectors.ToList(); } }
 
         /// <summary>Keys under a registered prefix that are transient state, not progress (combat tags, bindings).</summary>
@@ -136,6 +156,8 @@ namespace ArcanumLib.PlayerTransfer
             if (string.IsNullOrWhiteSpace(prefix)) return;
             lock (Gate) CustomDataPrefixes.Add(prefix);
         }
+
+        internal static IReadOnlyCollection<string> CustomDataPrefixList { get { lock (Gate) return CustomDataPrefixes.ToList(); } }
 
         internal static bool IsTransferredCustomDataKey(string key)
         {
@@ -219,6 +241,7 @@ namespace ArcanumLib.PlayerTransfer
                 CustomDataPrefixes.Clear();
                 WorldModdataKeys.Clear();
                 KeySelectors.Clear();
+                SelectorCategories.Clear();
                 Prefixes.Clear();
                 ExcludedPrefixes.Clear();
             }
