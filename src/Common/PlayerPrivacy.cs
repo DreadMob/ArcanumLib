@@ -261,6 +261,7 @@ public class PlayerPrivacySystem : ModSystem
     {
         // Moves with the account like the rest of the player's server data.
         PlayerDataTransfer.RegisterCustomDataPrefix("arcanumlib:privacy:");
+        ArcanumLib.PlayerTransfer.Passport.PlayerPassports.SetCategory("arcanumlib:privacy:", ArcanumLib.PlayerTransfer.Passport.PassportCategories.Settings);
         PlayerDataTransfer.OnAfterEntityMerge(Refresh);
         api.Event.PlayerNowPlaying += Refresh;
     }
