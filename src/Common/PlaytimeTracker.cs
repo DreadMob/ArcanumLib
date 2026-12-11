@@ -130,6 +130,11 @@ namespace ArcanumLib.Common
                 }
             });
 
+            // New world: total and per-day time add up with what was played there already (first join keeps the earlier date).
+            ArcanumLib.PlayerTransfer.Passport.PlayerPassports.RegisterUidEntry("playtime",
+                ArcanumLib.PlayerTransfer.Passport.PassportCategories.Playtime, 1,
+                () => _store.Data.Players, () => _store.MarkDirty());
+
             _events = sapi.CreateEventScope()
                 .Add(() => sapi.Event.PlayerJoin += OnPlayerJoin, () => sapi.Event.PlayerJoin -= OnPlayerJoin)
                 .Add(() => sapi.Event.PlayerLeave += OnPlayerLeave, () => sapi.Event.PlayerLeave -= OnPlayerLeave)

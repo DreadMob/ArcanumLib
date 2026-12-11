@@ -47,6 +47,9 @@ namespace ArcanumLib.PlayerTransfer.Passport
         public long ExportedAtMs { get; set; }
         public List<PassportManifestEntry> Players { get; set; } = new();
 
+        /// <summary>Server-wide records that belong to no single player ("first on the server" claims), applied once per export.</summary>
+        public List<PassportSection> World { get; set; } = new();
+
         /// <summary>Players that could not be written, with the reason.</summary>
         public List<PassportManifestEntry> Failed { get; set; } = new();
     }

@@ -82,6 +82,7 @@ namespace ArcanumLib.PlayerTransfer.Passport
     {
         private static readonly object Gate = new();
         private static readonly List<IPlayerPassportSection> SectionList = new();
+        private static readonly List<IPlayerPassportSection> WorldSectionList = new();
         private static readonly Dictionary<string, string> KeyCategories = new(StringComparer.OrdinalIgnoreCase);
         private static readonly List<Action<string, IServerPlayer?>> AfterImportHooks = new();
 
@@ -101,6 +102,49 @@ namespace ArcanumLib.PlayerTransfer.Passport
         public static void Register<T>(string id, string category, int version, Func<PassportExportContext, T?> export, Action<PassportImportContext, T> import)
             where T : class
             => Register(new DelegateSection<T>(id, category, version, export, import));
+
+        /// <summary>
+        /// A server-wide record that belongs to no single player (who was first to earn a one-of-a-kind reward, first
+        /// boss kills). Written once into the export's manifest and applied once per export, before the players.
+        /// The import context's <see cref="PassportImportContext.Uid" /> is empty; the mode is the common one for the category.
+        /// </summary>
+        public static void RegisterWorld<T>(string id, string category, int version, Func<PassportExportContext, T?> export, Action<PassportImportContext, T> import)
+            where T : class
+        {
+            if (string.IsNullOrWhiteSpace(id)) return;
+            var section = new DelegateSection<T>(id, category, version, export, import);
+            lock (Gate)
+            {
+                WorldSectionList.RemoveAll(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
+                WorldSectionList.Add(section);
+            }
+        }
+
+        public static IReadOnlyList<IPlayerPassportSection> WorldSections { get { lock (Gate) return WorldSectionList.ToList(); } }
+
+        /// <summary>
+        /// The common case: a store keyed by player uid. Export copies the player's entry; import merges it into the
+        /// new world's entry with <paramref name="merge" /> (default: the shared merge rules), or replaces it in "import" mode.
+        /// <paramref name="changed" /> marks the store dirty. Lock inside the delegates if the store is shared with other threads.
+        /// </summary>
+        public static void RegisterUidEntry<TValue>(string id, string category, int version, Func<IDictionary<string, TValue>?> store,
+            Action changed, Func<TValue, TValue, TValue>? merge = null)
+            where TValue : class
+        {
+            Register<TValue>(id, category, version,
+                ctx => store() is { } dict && dict.TryGetValue(ctx.Uid, out var value) ? value : null,
+                (ctx, incoming) =>
+                {
+                    var dict = store();
+                    if (dict == null) return;
+                    if (ctx.Mode == PassportMode.Merge && dict.TryGetValue(ctx.Uid, out var existing) && existing != null)
+                        dict[ctx.Uid] = merge != null ? merge(existing, incoming) : PlayerDataMerge.MergeValues(existing, incoming);
+                    else
+                        dict[ctx.Uid] = incoming;
+                    changed();
+                    ctx.Note(id, ctx.Mode == PassportMode.Merge ? "merged" : "imported");
+                });
+        }
 
         /// <summary>
         /// The category of entity attributes, WorldData keys or server-side player data keys starting with
@@ -154,6 +198,7 @@ namespace ArcanumLib.PlayerTransfer.Passport
             lock (Gate)
             {
                 SectionList.Clear();
+                WorldSectionList.Clear();
                 KeyCategories.Clear();
                 AfterImportHooks.Clear();
             }

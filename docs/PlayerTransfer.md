@@ -82,6 +82,8 @@ What goes into a passport:
 
 - every key registered for the account transfer (entity prefixes and selectors, WorldData keys, CustomPlayerData prefixes) — automatically, one section per category;
 - world-level sections a mod registers: `PlayerPassports.Register<T>(id, category, version, export, import)` or `IPlayerPassportSection`. `export(ctx)` returns the player's data (or null); `import(ctx, data)` applies it with `ctx.Mode` (merge / import) and `ctx.FromVersion` for upgrades. Call it in every `StartServerSide`, like the transfer registrations.
+- server-wide records that belong to no single player (who was first to earn a one-of-a-kind reward): `PlayerPassports.RegisterWorld<T>(…)`, kept in the manifest and applied once per export;
+- stores keyed by uid in one line: `PlayerPassports.RegisterUidEntry(id, category, version, () => store, markDirty, merge?)`;
 - `PlayerPassports.SetCategory(keyPrefix, category)` puts registered keys into a category (longest prefix wins, default `progress`); `RegisterEntityAttributeSelector(selector, category)` does the same for selected keys.
 - `PlayerPassports.OnAfterImport((uid, player) => …)` runs once a player's passport is fully applied (player null when he is offline).
 

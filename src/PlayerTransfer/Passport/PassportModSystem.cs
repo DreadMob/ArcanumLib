@@ -264,6 +264,25 @@ namespace ArcanumLib.PlayerTransfer.Passport
                 .ToList();
 
             var problems = new List<string>();
+            if (onlyUid == null)
+            {
+                var wctx = new PassportExportContext(sapi, "", "");
+                foreach (var section in PlayerPassports.WorldSections)
+                {
+                    try
+                    {
+                        var data = section.Export(wctx);
+                        if (data == null || (data is JContainer c && !c.HasValues)) continue;
+                        manifest.World.Add(new PassportSection { Id = section.Id, Category = section.Category, Version = section.Version, Data = data });
+                    }
+                    catch (Exception ex)
+                    {
+                        problems.Add($"world section '{section.Id}' failed ({ex.Message})");
+                        sapi.Logger.Error("[Passport] export of world section '{0}' failed: {1}", section.Id, ex);
+                    }
+                }
+            }
+
             foreach (var p in players)
             {
                 string name = p.LastKnownPlayername ?? p.PlayerUID;
@@ -288,7 +307,8 @@ namespace ArcanumLib.PlayerTransfer.Passport
 
             WriteAtomic(Path.Combine(dir, "manifest.json"), Encoding.UTF8.GetBytes(PassportJson.Write(manifest)));
             report.Players = manifest.Players.Count;
-            report.Add($"Export '{exportId}': {manifest.Players.Count} passports written to {dir}");
+            report.Add($"Export '{exportId}': {manifest.Players.Count} passports written to {dir}" +
+                       (manifest.World.Count > 0 ? $", server-wide: {string.Join(", ", manifest.World.Select(w => w.Id))}" : ""));
             foreach (var g in manifest.Players.GroupBy(e => e.EntitySource).OrderBy(g => g.Key))
                 report.Add($"  character from {g.Key}: {g.Count()}");
             foreach (var f in manifest.Failed) report.Errors.Add($"{f.Name}: {f.Reason}");
@@ -364,6 +384,23 @@ namespace ArcanumLib.PlayerTransfer.Passport
             foreach (var problem in policy.Problems()) report.Errors.Add("policy: " + problem);
 
             var tally = new SortedDictionary<string, int>(StringComparer.Ordinal);
+            var worldHandlers = PlayerPassports.WorldSections.ToDictionary(w => w.Id, StringComparer.OrdinalIgnoreCase);
+            foreach (var section in manifest.World ?? new List<PassportSection>())
+            {
+                var mode = policy.ModeFor(section.Category, "*", "*");
+                bool done = Applied(exportId, "*", section.Id);
+                report.Add($"server-wide {section.Id} ({section.Category}): {mode.ToString().ToLowerInvariant()}{(done ? " (already applied)" : "")}");
+                if (!apply || done || mode == PassportMode.Skip || section.Data == null) continue;
+                if (!worldHandlers.TryGetValue(section.Id, out var handler)) { report.Add($"  {section.Id}: no such system in this world"); continue; }
+                var lines = new List<string>();
+                try
+                {
+                    handler.Import(new PassportImportContext(sapi!, "", "", exportId, mode, section.Version, lines, c => policy.ModeFor(c, "*", "*")), section.Data);
+                    MarkApplied(exportId, "*", section.Id);
+                }
+                catch (Exception ex) { MarkFailed(exportId, "*", section.Id, ex); }
+                foreach (var line in lines) report.Add("  " + line);
+            }
             var skippedPlayers = new List<string>();
             int waiting = 0;
             foreach (var entry in manifest.Players.Where(e => onlyUid == null || string.Equals(e.Uid, onlyUid, StringComparison.OrdinalIgnoreCase)))

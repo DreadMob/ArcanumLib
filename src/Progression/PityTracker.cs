@@ -130,6 +130,21 @@ namespace ArcanumLib.Progression
                         }
                     }
                 });
+
+                // New world: the same rule — opens add up, progress towards a quality keeps the larger.
+                ArcanumLib.PlayerTransfer.Passport.PlayerPassports.Register<PityPlayerData>("pity",
+                    ArcanumLib.PlayerTransfer.Passport.PassportCategories.Counters, 1,
+                    ctx => { lock (_syncLock) return _store.Data.TryGetValue(ctx.Uid, out var d) ? d : null; },
+                    (ctx, incoming) =>
+                    {
+                        lock (_syncLock)
+                        {
+                            _store.Data[ctx.Uid] = ctx.Mode == ArcanumLib.PlayerTransfer.Passport.PassportMode.Merge && _store.Data.TryGetValue(ctx.Uid, out var have)
+                                ? MergePity(have, incoming) : incoming;
+                            _store.MarkDirty();
+                        }
+                        ctx.Note("pity", "counters applied");
+                    });
             }
         }
 

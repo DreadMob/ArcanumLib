@@ -25,6 +25,7 @@ public class PassportAtlasTests : AtlasScenarioBase
     private ICoreServerAPI Sapi => (ICoreServerAPI)World.Api;
 
     private static readonly Dictionary<string, int> WorldCounters = new();
+    private static readonly Dictionary<string, string> FirstClaims = new();
 
     private async Task<TextCommandResult> Run(string command)
     {
@@ -53,6 +54,9 @@ public class PassportAtlasTests : AtlasScenarioBase
                 WorldCounters[ctx.Uid] = ctx.Mode == PassportMode.Import ? data["opens"] : have + data["opens"];
                 ctx.Note("ptest-world", "applied");
             });
+        PlayerPassports.RegisterWorld<Dictionary<string, string>>("ptest-firsts", PassportCategories.Achievements, 1,
+            _ => new Dictionary<string, string>(FirstClaims),
+            (ctx, data) => { foreach (var kv in data) FirstClaims[kv.Key] = kv.Value; ctx.Note("ptest-firsts", $"{data.Count} claim(s)"); });
     }
 
     [AtlasScenario]
@@ -69,6 +73,7 @@ public class PassportAtlasTests : AtlasScenarioBase
         p.ServerData.CustomPlayerData["ptestcd:log"] = "1700000000|firstclear|boss";
         p.ServerData.CustomPlayerData["ptestcd:silent"] = "1";
         WorldCounters[p.PlayerUID] = 10;
+        FirstClaims["seal-a"] = p.PlayerUID;
 
         var export = await Run("/arcanum passport export");
         Assert.Equal(EnumCommandStatus.Success, export.Status);
@@ -90,6 +95,7 @@ public class PassportAtlasTests : AtlasScenarioBase
         wa.RemoveAttribute("ptest:ach");
         wa.RemoveAttribute("ptest:bestWave");
         WorldCounters[p.PlayerUID] = 1;
+        FirstClaims["seal-a"] = "someone-who-joined-first";
 
         var dry = await Run($"/arcanum passport import {exportId}");
         Assert.Equal(EnumCommandStatus.Success, dry.Status);
@@ -107,12 +113,17 @@ public class PassportAtlasTests : AtlasScenarioBase
         Assert.Equal(11, WorldCounters[p.PlayerUID]);                           // merged with the new world's 1
         Assert.False(p.ServerData.CustomPlayerData.ContainsKey("ptestcd:log")); // activity log: erased
         Assert.Equal("1", p.ServerData.CustomPlayerData["ptestcd:silent"]);    // settings kept
+        Assert.Equal(p.PlayerUID, FirstClaims["seal-a"]);                       // the old world's first keeps the claim
+        Assert.Contains("server-wide ptest-firsts", done.StatusMessage);
 
         // Idempotent: a second import changes nothing (merge would otherwise double the numbers).
         p.ServerData.CustomPlayerData["ptestcd:log"] = "1800000000|newworld|event";
         var again = await Run($"/arcanum passport import {exportId} confirm");
         Assert.Equal(EnumCommandStatus.Success, again.Status);
         Assert.Contains("already applied", again.StatusMessage);
+        FirstClaims["seal-a"] = "changed-later";
+        await Run($"/arcanum passport import {exportId} confirm");
+        Assert.Equal("changed-later", FirstClaims["seal-a"]);                   // server-wide part also applied only once
         Assert.Equal(5, wa.GetTreeAttribute("ptest:ach").GetInt("kills"));
         Assert.Equal(11, WorldCounters[p.PlayerUID]);
         Assert.Equal("1800000000|newworld|event", p.ServerData.CustomPlayerData["ptestcd:log"]);   // the new world's log stays
