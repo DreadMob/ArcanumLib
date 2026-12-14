@@ -192,7 +192,8 @@ public class AreaHologramRenderer : IRenderer, IDisposable
                     {
                         if (next.Count >= _maxSources) break;
 
-                        var bePos = kvp.Key;
+                        // Key type differs between game versions (BlockPos in 1.22, packed int in 1.23).
+                        var bePos = kvp.Value?.Pos;
                         if (bePos == null) continue;
 
                         int dx = bePos.X - px;

@@ -157,7 +157,13 @@ public sealed class BlockEntityPackets
     public void SendToClients<T>(T msg) where T : class
     {
         if (_be.Api is ICoreServerAPI sapi)
+        {
+#if VS123
+            sapi.Network.BroadcastBlockEntityPacket(new FastBlockPos(_be.Pos), IdOf<T>(), new Vintagestory.API.Datastructures.SerializedData(BlockEntityPacketTable<IServerPlayer>.Encode(msg)));
+#else
             sapi.Network.BroadcastBlockEntityPacket(_be.Pos, IdOf<T>(), BlockEntityPacketTable<IServerPlayer>.Encode(msg));
+#endif
+        }
     }
 
     private void HandleSlotPacket(IServerPlayer? sp, int packetid, byte[]? data)
@@ -167,7 +173,11 @@ public sealed class BlockEntityPackets
         if (inv == null || !_table.Gate(sp, BlockEntityAction.InsertExtract)) return;
         if (!inv.CanPlayerModify(sp, sp.Entity.Pos)) { _table.Deny(sp, BlockEntityAction.InsertExtract, "inventory-not-open"); return; }
         if (!InventorySlotPacketGuard.IsValid(sp, inv, packetid, data)) { _table.Deny(sp, BlockEntityAction.InsertExtract, "bad-slot-packet"); return; }
+#if VS123
+        inv.InvNetworkUtil?.HandleClientPacket(sp, packetid, new Vintagestory.API.Datastructures.SerializedData(data));
+#else
         inv.InvNetworkUtil?.HandleClientPacket(sp, packetid, data);
+#endif
     }
 
     private void Open(IServerPlayer? sp)
