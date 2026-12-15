@@ -23,13 +23,13 @@ public class MultiblockReachTests
         => bt["variantgroups"]!.Single(g => (string?)g["code"] == group)["states"]!.Values<string>().ToArray()!;
 
     [Fact]
-    public void Widens_Vanilla_To_Five_Sideways_And_Eight_Up()
+    public void Widens_Vanilla_To_Five_Sideways_And_TwentyThree_Up()
     {
         var bt = Vanilla();
         Assert.True(MultiblockReach.Widen(bt));
         foreach (var g in new[] { "dx", "dz" })
             Assert.Equal(Enumerable.Range(-5, 11).Select(MultiblockReach.Code).OrderBy(s => s), States(bt, g).OrderBy(s => s));
-        Assert.Equal(Enumerable.Range(-2, 11).Select(MultiblockReach.Code).OrderBy(s => s), States(bt, "dy").OrderBy(s => s));
+        Assert.Equal(Enumerable.Range(-2, 26).Select(MultiblockReach.Code).OrderBy(s => s), States(bt, "dy").OrderBy(s => s));
         Assert.Equal(new[] { "monolithic" }, States(bt, "type"));
         Assert.False(MultiblockReach.Widen(bt));       // second run changes nothing
     }
@@ -51,6 +51,6 @@ public class MultiblockReachTests
     [Theory]
     [InlineData(-5, "n5")]
     [InlineData(0, "0")]
-    [InlineData(8, "p8")]
+    [InlineData(23, "p23")]
     public void Codes_Read_Like_The_Variants(int offset, string code) => Assert.Equal(code, MultiblockReach.Code(offset));
 }

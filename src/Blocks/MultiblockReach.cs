@@ -21,7 +21,7 @@ public class MultiblockReach : ModSystem
     /// <summary>Furthest filler offset along x and z, either way.</summary>
     public const int Side = 5;
     /// <summary>Furthest filler offset up; down stays vanilla's 2.</summary>
-    public const int Up = 8;
+    public const int Up = 23;
     public const int Down = 2;
 
     public static readonly AssetLocation Asset = new("game", "blocktypes/multiblock.json");

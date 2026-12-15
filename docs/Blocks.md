@@ -13,7 +13,7 @@ has_children: true
 |--------|---------------|
 | `arcanumlib.FacePlayer` | A horizontally orientable block turns its front to the player placing it. |
 | `IMultiBlockForwarding` / `IMultiBlockForwardingBoxes` | Filler cells of a multiblock hand clicks, help, sounds and boxes to the controller. |
-| `MultiblockReach` | Vanilla multiblock fillers reach 5 cells sideways and 8 up. |
+| `MultiblockReach` | Vanilla multiblock fillers reach 5 cells sideways and 23 up. |
 | `GroundPiles` | One-per-stack items pile up to 12 high on one ground storage. |
 | [Clock](Clock.md) | A data-driven clock block. |
 
@@ -42,7 +42,7 @@ public class BlockMyMachine : Block, IMultiBlockForwarding, IMultiBlockForwardin
 
 ## MultiblockReach
 
-Vanilla filler blocks (`game:multiblock-monolithic-{dx}-{dy}-{dz}`) exist for offsets −2…+2 sideways and −2…+3 up. `MultiblockReach` (server, after the JSON patches, before the blocktypes are read) adds the offsets up to `Side = 5` and `Up = 8` (`Down` stays 2) and drops repeated ones, so another mod patching the same states cannot produce two blocks of one code. Clients get the blocks from the server.
+Vanilla filler blocks (`game:multiblock-monolithic-{dx}-{dy}-{dz}`) exist for offsets −2…+2 sideways and −2…+3 up. `MultiblockReach` (server, after the JSON patches, before the blocktypes are read) adds the offsets up to `Side = 5` and `Up = 23` (`Down` stays 2) and drops repeated ones, so another mod patching the same states cannot produce two blocks of one code. Clients get the blocks from the server.
 
 Dependent mods ship **no** multiblock patch of their own. A structure bigger than that needs the constants raised here.
 

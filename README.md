@@ -97,7 +97,7 @@ See [`docs/GettingStarted.md`](docs/GettingStarted.md) for a hands-on introducti
 
 | Module | Description |
 |--------|-------------|
-| **Blocks** | `arcanumlib.FacePlayer`, `IMultiBlockForwarding` / `IMultiBlockForwardingBoxes`, `MultiblockReach` (fillers 5 sideways, 8 up), `GroundPiles` (`groundPile` item attribute). |
+| **Blocks** | `arcanumlib.FacePlayer`, `IMultiBlockForwarding` / `IMultiBlockForwardingBoxes`, `MultiblockReach` (fillers 5 sideways, 23 up), `GroundPiles` (`groundPile` item attribute). |
 | **Clock** | `BlockClock` / `BlockEntityClock`, configured by `attributes.clock`. |
 | **Vehicles & mounts** | `EntityBehaviorDrivable` with `drive` tuning, `RiderPoses.Keep`. |
 | **Player animations** | `config/playeranimations/*.json` injected into any player shape, synced to all clients. |
