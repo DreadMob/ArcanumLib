@@ -1,5 +1,6 @@
 using System.Threading.Tasks;
 using ArcanumLib.Actions;
+using ArcanumLib.Blocks;
 using ArcanumLib.Common;
 using ArcanumLib.Core;
 using ArcanumLib.Effects;
@@ -96,15 +97,16 @@ public class ArcanumLibSmokeAtlasTests : AtlasScenarioBase
         tracker.Initialize();
     }
 
-    /// <summary>Filler blocks reach five cells sideways and eight up, both corners of the range exist once.</summary>
+    /// <summary>Filler blocks reach five cells sideways and twenty-three up, both corners of the range exist once.</summary>
     [AtlasScenario]
-    public async Task Multiblock_Fillers_Reach_Five_Sideways_And_Eight_Up()
+    public async Task Multiblock_Fillers_Reach_Five_Sideways_And_TwentyThree_Up()
     {
         await World.Ticks(1);
-        foreach (var code in new[] { "multiblock-monolithic-n5-p8-p5", "multiblock-monolithic-p5-n2-n5", "multiblock-monolithic-0-p8-0" })
+        foreach (var code in new[] { "multiblock-monolithic-n5-p23-p5", "multiblock-monolithic-p5-n2-n5", "multiblock-monolithic-0-p23-0", "multiblock-monolithic-p5-p8-p5" })
             Assert.NotNull(Sapi.World.GetBlock(new AssetLocation("game", code)));
+        Assert.Null(Sapi.World.GetBlock(new AssetLocation("game", "multiblock-monolithic-0-p24-0")));
         int fillers = 0;
         foreach (var b in Sapi.World.Blocks) if (b?.Code?.Path.StartsWith("multiblock-monolithic-") == true) fillers++;
-        Assert.Equal(11 * 11 * 11, fillers);
+        Assert.Equal(11 * (MultiblockReach.Down + MultiblockReach.Up + 1) * 11, fillers);
     }
 }
