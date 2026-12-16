@@ -27,12 +27,11 @@ namespace ArcanumLib.Gui.Controls
         // Layout tokens
         private double PadX => scaled(12.0);
         private double PadTop => scaled(8.0);
-        private double SectionGap => scaled(14.0);
         private double EntryGap => scaled(6.0);
-        private double TitleSize => scaled(18.0);
-        private double IntroSize => scaled(14.0);
-        private double NameSize => scaled(15.0);
-        private double DescSize => scaled(14.0);
+        private double TitleSize => Math.Round(scaled(18.0));
+        private double IntroSize => Math.Round(scaled(15.0));
+        private double NameSize => Math.Round(scaled(16.0));
+        private double DescSize => Math.Round(scaled(15.0));
         private double IconSize => scaled(10.0);
         private double DividerPad => scaled(8.0);
         private double LineHeightMul => 1.35;
@@ -149,79 +148,12 @@ namespace ArcanumLib.Gui.Controls
             TryGenerateTexture(surface, ref contentTexture);
         }
 
+        // Use the same Cairo font metrics, dividers and line breaks as the visible pass.
         private double MeasureContent(int width)
         {
-            if (tabData?.sections == null || tabData.sections.Count == 0) return 0;
-            double textW = width - PadX * 2;
-            double y = PadTop;
-
-            for (int sIdx = 0; sIdx < tabData.sections.Count; sIdx++)
-            {
-                var section = tabData.sections[sIdx];
-                if (section == null) continue;
-
-                if (sIdx > 0) y += SectionGap + DividerPad * 2;
-
-                string title = ResolveKeyOrText(section.titleKey);
-                if (!string.IsNullOrWhiteSpace(title))
-                {
-                    y += TitleSize * LineHeightMul;
-                }
-
-                if (!string.IsNullOrWhiteSpace(section.introKey))
-                {
-                    string intro = ResolveKeyOrText(section.introKey);
-                    if (!string.IsNullOrWhiteSpace(intro))
-                    {
-                        y += MeasureWrappedHeight(intro, IntroSize, textW) + scaled(4);
-                    }
-                }
-
-                y += scaled(4);
-
-                if (section.entries != null)
-                {
-                    bool first = true;
-                    foreach (var entry in section.entries)
-                    {
-                        if (entry == null) continue;
-                        if (!first) y += EntryGap;
-                        first = false;
-
-                        string name = ResolveKeyOrText(entry.nameKey);
-                        string desc = ResolveKeyOrText(entry.descKey);
-
-                        if (!string.IsNullOrWhiteSpace(name))
-                            y += NameSize * LineHeightMul;
-                        if (!string.IsNullOrWhiteSpace(desc))
-                            y += MeasureWrappedHeight(StripFontTags(desc), DescSize, textW - scaled(8));
-                    }
-                }
-
-                y += scaled(6);
-            }
-
-            return y;
-        }
-
-        private double MeasureWrappedHeight(string text, double fontSize, double maxWidth)
-        {
-            if (string.IsNullOrWhiteSpace(text)) return 0;
-            // Estimate: ~0.55 * fontSize per character width
-            double charW = fontSize * 0.55;
-            double charsPerLine = Math.Max(1, maxWidth / charW);
-            string clean = StripFontTags(text);
-            int totalChars = clean.Length;
-            int lines = Math.Max(1, (int)Math.Ceiling(totalChars / charsPerLine));
-            // Account for explicit newlines
-            string[] explicitLines = clean.Split('\n');
-            if (explicitLines.Length > 1)
-            {
-                lines = 0;
-                foreach (var line in explicitLines)
-                    lines += Math.Max(1, (int)Math.Ceiling(line.Length / charsPerLine));
-            }
-            return lines * fontSize * LineHeightMul;
+            using var surface = new ImageSurface(Format.Argb32, 1, 1);
+            using var ctx = new Context(surface);
+            return DrawContent(ctx, width);
         }
 
         private static string StripFontTags(string text)
@@ -238,9 +170,9 @@ namespace ArcanumLib.Gui.Controls
             return sb.ToString();
         }
 
-        private void DrawContent(Context ctx, int width)
+        private double DrawContent(Context ctx, int width)
         {
-            if (tabData?.sections == null || tabData.sections.Count == 0) return;
+            if (tabData?.sections == null || tabData.sections.Count == 0) return 0;
 
             double textW = width - PadX * 2;
             double y = PadTop;
@@ -279,9 +211,7 @@ namespace ArcanumLib.Gui.Controls
                         ArcanumGuiTheme.AccentBright.G,
                         ArcanumGuiTheme.AccentBright.B, 1.0);
                     double textStartX = PadX + (useIcons ? IconSize * 1.6 : 0);
-                    ctx.MoveTo(textStartX, y + TitleSize * 0.85);
-                    ctx.ShowText(title);
-                    y += TitleSize * LineHeightMul;
+                    y += DrawWrappedText(ctx, title, textStartX, y, textW - (textStartX - PadX), TitleSize);
                 }
 
                 // Section intro
@@ -290,7 +220,7 @@ namespace ArcanumLib.Gui.Controls
                     string intro = ResolveKeyOrText(section.introKey);
                     if (!string.IsNullOrWhiteSpace(intro))
                     {
-                        ctx.SelectFontFace("Sans", FontSlant.Italic, FontWeight.Normal);
+                        ctx.SelectFontFace("Sans", FontSlant.Normal, FontWeight.Normal);
                         ctx.SetFontSize(IntroSize);
                         ctx.SetSourceRGBA(
                             ArcanumGuiTheme.StatusActive.R,
@@ -334,9 +264,7 @@ namespace ArcanumLib.Gui.Controls
                             RGBA nameColor = entry.isActive ? ArcanumGuiTheme.Highlight : ArcanumGuiTheme.TextPrimary;
                             ctx.SetSourceRGBA(nameColor.R, nameColor.G, nameColor.B, 1.0);
                             double nameX = PadX + (useIcons ? IconSize * 1.6 : 0);
-                            ctx.MoveTo(nameX, y + NameSize * 0.85);
-                            ctx.ShowText(name);
-                            y += NameSize * LineHeightMul;
+                            y += DrawWrappedText(ctx, name, nameX, y, textW - (nameX - PadX), NameSize);
                         }
 
                         // Entry description (wrapped)
@@ -348,9 +276,9 @@ namespace ArcanumLib.Gui.Controls
                             ctx.SelectFontFace("Sans", FontSlant.Normal, FontWeight.Normal);
                             ctx.SetFontSize(DescSize);
                             ctx.SetSourceRGBA(
-                                ArcanumGuiTheme.TextMuted.R,
-                                ArcanumGuiTheme.TextMuted.G,
-                                ArcanumGuiTheme.TextMuted.B, 1.0);
+                                ArcanumGuiTheme.TextSecondary.R,
+                                ArcanumGuiTheme.TextSecondary.G,
+                                ArcanumGuiTheme.TextSecondary.B, 1.0);
                             y += DrawWrappedText(ctx, cleanDesc, descX, y, descW, DescSize);
                         }
                     }
@@ -358,6 +286,34 @@ namespace ArcanumLib.Gui.Controls
 
                 y += scaled(6);
             }
+            return Math.Ceiling(y);
+        }
+
+        // Cairo's toy text API has no font fallback for a missing check mark.
+        private static void DrawLine(Context ctx, string text, double x, double top, double fontSize)
+        {
+            double baseline = Math.Round(top + fontSize * 0.85);
+            x = Math.Round(x);
+            int start = 0;
+            for (int i = text.IndexOf('✓'); i >= 0; i = text.IndexOf('✓', start))
+            {
+                var prefix = text.Substring(start, i - start);
+                ctx.MoveTo(x, baseline);
+                ctx.ShowText(prefix);
+                x += ctx.TextExtents(prefix).XAdvance;
+                double w = ctx.TextExtents("✓").XAdvance;
+                ctx.Save();
+                ctx.LineWidth = Math.Max(1.5, fontSize * 0.11);
+                ctx.MoveTo(x + w * 0.08, baseline - fontSize * 0.32);
+                ctx.LineTo(x + w * 0.38, baseline - fontSize * 0.09);
+                ctx.LineTo(x + w * 0.94, baseline - fontSize * 0.68);
+                ctx.Stroke();
+                ctx.Restore();
+                x += w;
+                start = i + 1;
+            }
+            ctx.MoveTo(Math.Round(x), baseline);
+            ctx.ShowText(text.Substring(start));
         }
 
         private double DrawWrappedText(Context ctx, string text, double x, double y, double maxWidth, double fontSize)
@@ -384,8 +340,7 @@ namespace ArcanumLib.Gui.Controls
                     TextExtents ext = ctx.TextExtents(test);
                     if (ext.Width > maxWidth && !string.IsNullOrEmpty(current))
                     {
-                        ctx.MoveTo(x, curY + fontSize * 0.85);
-                        ctx.ShowText(current);
+                        DrawLine(ctx, current, x, curY, fontSize);
                         curY += lineH;
                         current = word;
                     }
@@ -397,8 +352,7 @@ namespace ArcanumLib.Gui.Controls
 
                 if (!string.IsNullOrEmpty(current))
                 {
-                    ctx.MoveTo(x, curY + fontSize * 0.85);
-                    ctx.ShowText(current);
+                    DrawLine(ctx, current, x, curY, fontSize);
                     curY += lineH;
                 }
             }
@@ -406,12 +360,17 @@ namespace ArcanumLib.Gui.Controls
             return curY - y;
         }
 
+        // A half-pixel origin makes the GPU blend adjacent glyph pixels on every line.
+        internal static (float X, float Y) PixelOrigin(double x, double y, double scroll)
+            => ((float)Math.Round(x), (float)Math.Round(y - scroll));
+
         /// <summary>Renders the cached tab content texture with the current scroll offset.</summary>
         /// <param name="deltaTime">Seconds elapsed since the previous frame.</param>
         public override void RenderInteractiveElements(float deltaTime)
         {
             if (contentTexture == null || contentTexture.TextureId == 0) return;
-            api.Render.Render2DLoadedTexture(contentTexture, (float)Bounds.absX, (float)(Bounds.absY - scrollY));
+            var (x, y) = PixelOrigin(Bounds.absX, Bounds.absY, scrollY);
+            api.Render.Render2DLoadedTexture(contentTexture, x, y);
         }
 
         /// <summary>Releases all resources used by the current object.</summary>
