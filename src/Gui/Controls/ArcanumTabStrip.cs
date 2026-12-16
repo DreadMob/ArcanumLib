@@ -175,13 +175,6 @@ public class ArcanumTabStrip : GuiElement
         double r = scaled(ArcanumGuiTheme.Radius.Small);
         double gap = scaled(2);
 
-        // Baseline under the whole strip; the tab plates sit on top of it.
-        ctx.SetSourceRGBA(p.BorderDefault.R, p.BorderDefault.G, p.BorderDefault.B, p.BorderDefault.A * dim);
-        ctx.LineWidth = scaled(1.0);
-        ctx.MoveTo(0, h - 0.5);
-        ctx.LineTo(w, h - 0.5);
-        ctx.Stroke();
-
         double tabW = names.Length > 0 ? w / (double)names.Length : w;
         for (int i = 0; i < names.Length; i++)
         {
@@ -208,8 +201,9 @@ public class ArcanumTabStrip : GuiElement
                 var bottom = hov ? p.SurfaceElevated : p.SurfaceBase;
                 ArcanumGuiTheme.FillRoundedRectVerticalGradient(ctx, tx, 0, tw, h, r,
                     top.WithAlpha(top.A * dim), bottom.WithAlpha(bottom.A * dim));
-                ArcanumGuiTheme.StrokeRoundedRect(ctx, tx + 0.5, 0.5, tw - 1, h - 1, r,
-                    (hov ? p.BorderStrong : p.BorderDefault).WithAlpha(dim), scaled(0.8));
+                if (hov)
+                    ArcanumGuiTheme.StrokeRoundedRect(ctx, tx + 0.5, 0.5, tw - 1, h - 1, r,
+                        p.Accent.WithAlpha(0.42 * dim), scaled(0.8));
             }
 
             // Tab label, clipped to its cell.
@@ -219,7 +213,7 @@ public class ArcanumTabStrip : GuiElement
             ctx.SelectFontFace("Sans", FontSlant.Normal, active ? FontWeight.Bold : FontWeight.Normal);
             ctx.SetFontSize(scaled(11));
             var ext = ctx.TextExtents(names[i]);
-            var tc = active ? p.TextPrimary : hov ? p.TextPrimary : p.TextSecondary;
+            var tc = active ? p.SurfaceDeepest.WithAlpha(1) : hov ? p.TextPrimary : p.TextSecondary;
             ctx.SetSourceRGBA(tc.R, tc.G, tc.B, tc.A * dim);
             // Baseline from the font, not each label's ink: centring by ink
             // put labels with and without descenders at different heights.

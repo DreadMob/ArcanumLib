@@ -98,7 +98,8 @@ public class ArcanumDropdown : GuiElement
 
         Bounds.CalcWorldBounds();
         double x = Bounds.absX;
-        double y = Bounds.absY + Bounds.OuterHeight + scaled(2);
+        double menuHeight = scaled(GuiDialogArcanumDropdown.MenuHeight(names.Length));
+        double y = MenuTop(Bounds.absY, Bounds.OuterHeight, menuHeight, api.Render.FrameHeight, scaled(2));
         var menu = new GuiDialogArcanumDropdown(api, x, y,
             Math.Max(Bounds.OuterWidth, scaled(140)), names, selectedIndex, i =>
             {
@@ -123,6 +124,54 @@ public class ArcanumDropdown : GuiElement
             api.Render.Render2DLoadedTexture(tex, (float)Bounds.absX, (float)Bounds.absY);
     }
 
+    internal static double MenuTop(double top, double height, double menuHeight, double windowHeight, double gap)
+    {
+        double below = top + height + gap;
+        double above = top - menuHeight - gap;
+        return below + menuHeight > windowHeight && above >= 0 ? above : below;
+    }
+
+    /// <summary>Paint the closed selector at the origin in device pixels, including its chevron.</summary>
+    public static void Paint(Context ctx, double w, double h, string label, bool hovered = false, bool enabled = true)
+    {
+        var p = ArcanumGuiTheme.Palette;
+        double r = scaled(ArcanumGuiTheme.Radius.Medium);
+
+        var fill = hovered ? p.SurfaceCardHover : p.SurfaceCard;
+        ArcanumGuiTheme.FillRoundedRect(ctx, 0, 0, w, h, r, fill.WithAlpha(enabled ? fill.A : fill.A * 0.5));
+        var border = hovered ? p.Accent.WithAlpha(0.45) : p.BorderDefault;
+        ArcanumGuiTheme.StrokeRoundedRect(ctx, 0, 0, w, h, r,
+            border.WithAlpha(border.A * (enabled ? 1 : 0.4)), scaled(1.0));
+        ArcanumGuiTheme.DrawInnerHighlight(ctx, 1, 1, w - 2, h - 2, r - 1, 0.08);
+
+        // Label.
+        ctx.SelectFontFace("Sans", FontSlant.Normal, FontWeight.Normal);
+        ctx.SetFontSize(scaled(11));
+        var ext = ArcanumLib.Gui.Theme.GlyphText.Extents(ctx, label);
+        double maxW = w - scaled(30);
+        bool clipped = ext.Width > maxW;
+        while (ext.Width > maxW && label.Length > 4)
+        {
+            label = label[..^2];
+            ext = ArcanumLib.Gui.Theme.GlyphText.Extents(ctx, label + "…");
+        }
+        if (clipped) label += "…";
+        ctx.SetSourceRGBA(p.TextPrimary.R, p.TextPrimary.G, p.TextPrimary.B, enabled ? 0.95 : 0.45);
+        ctx.MoveTo(scaled(9), (h - ext.Height) / 2 - ext.YBearing);
+        ArcanumLib.Gui.Theme.GlyphText.Show(ctx, label);
+
+        // Chevron.
+        double cx = w - scaled(16), cy = h / 2;
+        double cs = scaled(4.5);
+        ctx.NewPath();
+        ctx.MoveTo(cx - cs, cy - cs * 0.55);
+        ctx.LineTo(cx + cs, cy - cs * 0.55);
+        ctx.LineTo(cx, cy + cs * 0.65);
+        ctx.ClosePath();
+        ctx.SetSourceRGBA(p.Accent.R, p.Accent.G, p.Accent.B, hovered ? 1.0 : 0.7);
+        ctx.Fill();
+    }
+
     private void RegenerateIfNeeded()
     {
         if (Bounds == null || api?.Render == null) return;
@@ -138,42 +187,8 @@ public class ArcanumDropdown : GuiElement
         {
             surface = new ImageSurface(Format.Argb32, w, h);
             ctx = new Context(surface);
-            var p = ArcanumGuiTheme.Palette;
-            double r = scaled(ArcanumGuiTheme.Radius.Medium);
-
-            var fill = hovered ? p.SurfaceCardHover : p.SurfaceCard;
-            ArcanumGuiTheme.FillRoundedRect(ctx, 0, 0, w, h, r, fill.WithAlpha(enabled ? fill.A : fill.A * 0.5));
-            ArcanumGuiTheme.StrokeRoundedRect(ctx, 0, 0, w, h, r,
-                (hovered ? p.BorderStrong : p.BorderDefault).WithAlpha(enabled ? 1 : 0.4), scaled(1.0));
-            ArcanumGuiTheme.DrawInnerHighlight(ctx, 1, 1, w - 2, h - 2, r - 1, 0.08);
-
-            // Label.
             string label = selectedIndex >= 0 && selectedIndex < names.Length ? names[selectedIndex] : "—";
-            ctx.SelectFontFace("Sans", FontSlant.Normal, FontWeight.Normal);
-            ctx.SetFontSize(scaled(11));
-            var ext = ArcanumLib.Gui.Theme.GlyphText.Extents(ctx, label);
-            double maxW = w - scaled(30);
-            while (ext.Width > maxW && label.Length > 4)
-            {
-                label = label[..^2];
-                ext = ArcanumLib.Gui.Theme.GlyphText.Extents(ctx, label + "…");
-            }
-            if (ext.Width > maxW) label += "…";
-            ctx.SetSourceRGBA(p.TextPrimary.R, p.TextPrimary.G, p.TextPrimary.B, enabled ? 0.95 : 0.45);
-            ctx.MoveTo(scaled(9), (h - ext.Height) / 2 - ext.YBearing);
-            ArcanumLib.Gui.Theme.GlyphText.Show(ctx, label);
-
-            // Chevron.
-            double cx = w - scaled(16), cy = h / 2;
-            double cs = scaled(4.5);
-            ctx.NewPath();
-            ctx.MoveTo(cx - cs, cy - cs * 0.55);
-            ctx.LineTo(cx + cs, cy - cs * 0.55);
-            ctx.LineTo(cx, cy + cs * 0.65);
-            ctx.ClosePath();
-            ctx.SetSourceRGBA(p.Accent.R, p.Accent.G, p.Accent.B, hovered ? 1.0 : 0.7);
-            ctx.Fill();
-
+            Paint(ctx, w, h, label, hovered, enabled);
             generateTexture(surface, ref tex);
             GuiTextureTracker.Regen(nameof(ArcanumDropdown));
         }
@@ -211,6 +226,9 @@ public class GuiDialogArcanumDropdown : GuiDialog
     /// null keeps the ambient <see cref="ArcanumGuiTheme.Palette"/> behavior.</summary>
     private readonly GuiThemePalette? palette;
     private ElementBounds? menuBounds;
+
+    private const double RowHeight = 24;
+    internal static double MenuHeight(int count) => Math.Min(count, 8) * RowHeight + 8;
 
     /// <summary>The dropdown menu currently on screen, if any (only one can be open at a time).</summary>
     public static GuiDialogArcanumDropdown? Current { get; private set; }
@@ -255,8 +273,7 @@ public class GuiDialogArcanumDropdown : GuiDialog
         // x/y/w arrive in screen (scaled) px; ElementBounds.Fixed wants unscaled units and scales them itself.
         double sc = Vintagestory.API.Config.RuntimeEnv.GUIScale;
         double ux = x / sc, uy = y / sc, uw = w / sc;
-        const double rowH = 24;
-        double h = Math.Min(items.Length, 8) * rowH + 8;
+        double h = MenuHeight(items.Length);
         var win = capi.Gui.WindowBounds;
         win.CalcWorldBounds();
         if ((uy + h) * sc > win.OuterHeight) uy = Math.Max(0, win.OuterHeight / sc - h);
@@ -264,7 +281,7 @@ public class GuiDialogArcanumDropdown : GuiDialog
         SingleComposer = capi.Gui.CreateCompo("arcanum-dropdown-menu", menuBounds)
             .AddStaticElement(new ArcanumCard(capi, ElementBounds.Fill))
             .AddArcanumList(items, ElementBounds.Fixed(4, 4, uw - 8, h - 8),
-                s => s, rowH, OnPicked, CairoFont.WhiteSmallText().WithFontSize(11), key: "opts")   // same size as the closed field
+                s => s, RowHeight, OnPicked, CairoFont.WhiteSmallText().WithFontSize(11), key: "opts")   // same size as the closed field
             .Compose();
         SingleComposer.GetArcanumList<string>("opts")?.Select(selected);
     }

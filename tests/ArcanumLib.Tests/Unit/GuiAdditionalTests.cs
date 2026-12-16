@@ -426,6 +426,18 @@ public class IconKeyAttributeTests
     }
 }
 
+public class ArcanumDropdownTests
+{
+    [Theory]
+    [InlineData(100, 130)]
+    [InlineData(700, 498)]
+    public void Opens_on_a_side_that_leaves_the_field_visible(double top, double expected)
+    {
+        var height = ArcanumLib.Gui.Controls.GuiDialogArcanumDropdown.MenuHeight(27);
+        Assert.Equal(expected, ArcanumLib.Gui.Controls.ArcanumDropdown.MenuTop(top, 28, height, 800, 2));
+    }
+}
+
 public class ArcanumGuiThemeTests
 {
     [Fact]
