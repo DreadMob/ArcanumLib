@@ -38,6 +38,26 @@ public class PassportAtlasTests : AtlasScenarioBase
         return res!;
     }
 
+    [AtlasScenario]
+    public async Task Passport_Help_And_Incomplete_Commands_Use_Chat_Safe_Syntax()
+    {
+        var help = await Run("/arcanum passport");
+        Assert.Equal(EnumCommandStatus.Success, help.Status);
+        var invalid = await Run("/arcanum passport dreadmob");
+        Assert.Equal(EnumCommandStatus.Error, invalid.Status);
+        Assert.Equal(help.StatusMessage, invalid.StatusMessage);
+        Assert.Contains("/arcanum passport status", invalid.StatusMessage);
+        Assert.Contains("/arcanum passport policy", invalid.StatusMessage);
+        var import = await Run("/arcanum passport import");
+        Assert.Equal(EnumCommandStatus.Error, import.Status);
+        foreach (var reply in new[] { invalid, import })
+        {
+            Assert.Contains("import EXPORT_ID", reply.StatusMessage);
+            Assert.DoesNotContain("<", reply.StatusMessage);
+            Assert.DoesNotContain("|", reply.StatusMessage);
+        }
+    }
+
     private static void RegisterTestData()
     {
         PlayerDataTransfer.RegisterEntityAttributePrefix("ptest:");

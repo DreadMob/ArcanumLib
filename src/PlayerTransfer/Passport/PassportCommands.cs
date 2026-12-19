@@ -16,15 +16,20 @@ namespace ArcanumLib.PlayerTransfer.Passport
     /// </summary>
     public static class PassportCommands
     {
+        // Chat interprets angle brackets as VTML and pipes as message separators.
+        private const string ImportUsage = "/arcanum passport import EXPORT_ID [player or all] [confirm]";
+        private const string Usage = "/arcanum passport export [player]\n" + ImportUsage +
+            "\n/arcanum passport status [exportId]\n/arcanum passport policy";
+
         public static void Register(ICoreServerAPI sapi, PassportModSystem system)
         {
             sapi.ChatCommands.GetOrCreate("arcanum")
                 .RequiresPrivilege(Privilege.controlserver)
                 .BeginSubCommand("passport")
-                    .WithDescription("World-to-world progress transfer. Usage: /arcanum passport export [player] | import <exportId> [player|all] [confirm] | status [exportId] | policy")
+                    .WithDescription("World-to-world progress transfer.\n" + Usage)
                     .RequiresPrivilege(Privilege.controlserver)
                     .WithArgs(
-                        sapi.ChatCommands.Parsers.Word("action"),
+                        sapi.ChatCommands.Parsers.OptionalWord("action"),
                         sapi.ChatCommands.Parsers.OptionalWord("arg1"),
                         sapi.ChatCommands.Parsers.OptionalWord("arg2"),
                         sapi.ChatCommands.Parsers.OptionalWord("arg3"))
@@ -53,7 +58,7 @@ namespace ArcanumLib.PlayerTransfer.Passport
 
                     case "import":
                     {
-                        if (string.IsNullOrWhiteSpace(a1)) return TextCommandResult.Error("Usage: /arcanum passport import <exportId> [player|all] [confirm]");
+                        if (string.IsNullOrWhiteSpace(a1)) return TextCommandResult.Error(ImportUsage);
                         bool confirm = string.Equals(a2, "confirm", StringComparison.OrdinalIgnoreCase) || string.Equals(a3, "confirm", StringComparison.OrdinalIgnoreCase);
                         string? who = string.Equals(a2, "confirm", StringComparison.OrdinalIgnoreCase) || string.Equals(a2, "all", StringComparison.OrdinalIgnoreCase) ? null : a2;
                         string? uid = null;
@@ -78,8 +83,11 @@ namespace ArcanumLib.PlayerTransfer.Passport
                         return TextCommandResult.Success($"ModConfig/{PassportPolicy.FileName}:\n" + string.Join("\n", lines));
                     }
 
+                    case "":
+                    case "help":
+                        return TextCommandResult.Success(Usage);
                     default:
-                        return TextCommandResult.Error("Usage: /arcanum passport export [player] | import <exportId> [player|all] [confirm] | status [exportId] | policy");
+                        return TextCommandResult.Error(Usage);
                 }
             }
             catch (Exception ex)
