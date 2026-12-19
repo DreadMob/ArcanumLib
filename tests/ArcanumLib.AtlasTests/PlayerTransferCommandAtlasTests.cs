@@ -45,11 +45,41 @@ public class PlayerTransferCommandAtlasTests : AtlasScenarioBase
         var done = await Run("/arcanum transfer transferold transfernew confirm");
         Assert.Equal(EnumCommandStatus.Success, done.Status);
         Assert.Contains("test-data: moved", done.StatusMessage);
+        Assert.DoesNotContain("<", done.StatusMessage);
+        Assert.DoesNotContain(">", done.StatusMessage);
         Assert.Contains($"{from.Player.PlayerUID}>{to.Player.PlayerUID}", moved);
         Assert.Contains("site", moved);
 
         Assert.Equal(EnumCommandStatus.Error, (await Run("/arcanum transfer transferold nobodyever confirm")).Status);
         Assert.Equal(EnumCommandStatus.Error, (await Run("/arcanum transfer transferold transferold confirm")).Status);
         Assert.Equal(EnumCommandStatus.Success, (await Run("/arcanum diagnose")).Status);   // the other subcommands keep working
+    }
+
+    [AtlasScenario]
+    public async Task Arcanum_Transfer_And_Boards_Help_Use_Chat_Safe_Syntax()
+    {
+        var help = await Run("/arcanum transfer");
+        Assert.Equal(EnumCommandStatus.Success, help.Status);
+        var incomplete = await Run("/arcanum transfer transferold");
+        Assert.Equal(EnumCommandStatus.Error, incomplete.Status);
+        Assert.Equal(help.StatusMessage, incomplete.StatusMessage);
+        foreach (var text in new[] { help.StatusMessage, incomplete.StatusMessage })
+        {
+            Assert.Contains("/arcanum transfer FROM TO [confirm]", text);
+            Assert.Contains("/arcanum transfer status", text);
+            Assert.DoesNotContain("<", text);
+            Assert.DoesNotContain(">", text);
+            Assert.DoesNotContain("|", text);
+        }
+
+        var root = Sapi.ChatCommands.Get("arcanum");
+        Assert.NotNull(root);
+        foreach (var sub in root!.Subcommands)
+        {
+            var desc = sub.Description ?? "";
+            Assert.DoesNotContain("<", desc);
+            Assert.DoesNotContain(">", desc);
+            Assert.DoesNotContain("|", desc);
+        }
     }
 }

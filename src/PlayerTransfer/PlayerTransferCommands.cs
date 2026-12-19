@@ -14,15 +14,19 @@ namespace ArcanumLib.PlayerTransfer
     /// </summary>
     public static class PlayerTransferCommands
     {
+        // Chat interprets angle brackets as VTML and pipes as message separators.
+        private const string TransferUsage = "/arcanum transfer FROM TO [confirm]";
+        private const string Usage = TransferUsage + "\n/arcanum transfer status";
+
         public static void Register(ICoreServerAPI sapi, PlayerTransferModSystem system)
         {
             sapi.ChatCommands.GetOrCreate("arcanum")
                 .RequiresPrivilege(Privilege.controlserver)
                 .BeginSubCommand("transfer")
-                    .WithDescription("Moves all progress from one account to another (merged into the target). Usage: /arcanum transfer <from> <to> confirm | status")
+                    .WithDescription("Moves all progress from one account to another (merged into the target).\n" + Usage)
                     .RequiresPrivilege(Privilege.controlserver)
                     .WithArgs(
-                        sapi.ChatCommands.Parsers.Word("from"),
+                        sapi.ChatCommands.Parsers.OptionalWord("from"),
                         sapi.ChatCommands.Parsers.OptionalWord("to"),
                         sapi.ChatCommands.Parsers.OptionalWord("confirm"))
                     .HandleWith(args => Handle(sapi, system, args))
@@ -35,16 +39,19 @@ namespace ArcanumLib.PlayerTransfer
             string? toArg = args[1] as string;
             string? confirm = args[2] as string;
 
+            if (string.IsNullOrWhiteSpace(fromArg) || string.Equals(fromArg, "help", StringComparison.OrdinalIgnoreCase))
+                return TextCommandResult.Success(Usage);
+
             if (string.Equals(fromArg, "status", StringComparison.OrdinalIgnoreCase))
             {
                 var pending = system.Pending;
                 if (pending.Count == 0) return TextCommandResult.Success("No transfers are waiting.");
                 return TextCommandResult.Success("Waiting:\n" + string.Join("\n", pending.Select(p =>
-                    $"{p.FromName} -> {p.ToName}: " + (p.Extracted ? $"waiting for {p.ToName} to join" : $"waiting for {p.FromName} to join"))));
+                    $"{p.FromName} → {p.ToName}: " + (p.Extracted ? $"waiting for {p.ToName} to join" : $"waiting for {p.FromName} to join"))));
             }
 
-            if (string.IsNullOrWhiteSpace(fromArg) || string.IsNullOrWhiteSpace(toArg))
-                return TextCommandResult.Error("Usage: /arcanum transfer <from> <to> confirm");
+            if (string.IsNullOrWhiteSpace(toArg))
+                return TextCommandResult.Error(Usage);
 
             if (!TryResolve(sapi, fromArg!, out string fromUid, out string fromName))
                 return TextCommandResult.Error($"Player '{fromArg}' has never joined this server.");
@@ -92,7 +99,7 @@ namespace ArcanumLib.PlayerTransfer
 
             string report = string.Join("\n", ctx.Report);
             string failures = ctx.Failures.Count > 0 ? $"\nFAILED (see server log): {string.Join(", ", ctx.Failures)}" : "";
-            return TextCommandResult.Success($"Transferred {fromName} -> {toName}:\n{report}{failures}");
+            return TextCommandResult.Success($"Transferred {fromName} → {toName}:\n{report}{failures}");
         }
 
         /// <summary>An online player by name, else the last known name or the uid of anyone who ever joined.</summary>

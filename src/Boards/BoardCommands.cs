@@ -12,13 +12,20 @@ namespace ArcanumLib.Boards
     /// </summary>
     public static class BoardCommands
     {
+        // Chat interprets angle brackets as VTML and pipes as message separators.
+        private const string Usage =
+            "/arcanum boards list\n" +
+            "/arcanum boards show BOARD\n" +
+            "/arcanum boards cancel BOARD CONTRACT\n" +
+            "/arcanum boards resolve BOARD CONTRACT (pay or refund)";
+
         public static void Register(ICoreServerAPI sapi, BoardRegistry registry)
         {
             var parsers = sapi.ChatCommands.Parsers;
             sapi.ChatCommands.GetOrCreate("arcanum")
                 .RequiresPrivilege(Privilege.controlserver)
                 .BeginSubCommand("boards")
-                    .WithDescription("Contract boards. Usage: /arcanum boards list | show <board> | cancel <board> <contract> | resolve <board> <contract> pay|refund")
+                    .WithDescription("Contract boards.\n" + Usage)
                     .RequiresPrivilege(Privilege.controlserver)
                     .BeginSubCommand("list")
                         .WithDescription("Lists the contract boards and how many contracts each has")
