@@ -10,6 +10,8 @@ namespace ArcanumLib.Hologram;
 /// </summary>
 public static class HologramRenderUtils
 {
+    private static readonly EntityFilter IgnoreAllEntities = static _ => false;
+
     /// <summary>
     /// Raycasts from the eye position to the hologram and returns true if any solid block (except <paramref name="ignorePos" />) blocks the line of sight.
     /// </summary>
@@ -28,7 +30,7 @@ public static class HologramRenderUtils
             EntitySelection? es = null;
             capi.World.RayTraceForSelection(eyePos, targetPos, ref bs, ref es,
                 (pos, block) => pos != null && (ignorePos == null || !pos.Equals(ignorePos)),
-                entity => false);
+                IgnoreAllEntities);
             return bs != null;
         }
         catch (Exception ex)

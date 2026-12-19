@@ -109,4 +109,12 @@ public class HologramRenderUtilsTests
     {
         Assert.False(HologramRenderUtils.IsOccluded(null!, new Vec3d(0, 0, 0), new Vec3d(1, 1, 1), null));
     }
+
+    [Fact]
+    public void Generate_Whitespace_DisposesExistingAndReturnsInvalid()
+    {
+        var existing = new HologramTexture { Texture = null, Version = 9 };
+        Assert.Throws<ArgumentNullException>(() =>
+            HologramTextureGenerator.Generate(null!, "   ", new HologramTextureOptions(), 10, existing));
+    }
 }

@@ -14,7 +14,7 @@ namespace ArcanumLib.Hologram;
 public class AreaHologramRenderer : IRenderer, IDisposable
 {
     private const int CacheRefreshIntervalMs = 2000;
-    private const int CacheRefreshMoveThresholdBlocks = 4;
+    private const int CacheRefreshMoveThresholdBlocks = 12;
     private const int OcclusionCheckIntervalMs = 1000;
     private const int MaxTextureRegensPerFrame = 1;
 
@@ -26,6 +26,9 @@ public class AreaHologramRenderer : IRenderer, IDisposable
     private readonly int _maxSources;
     private readonly string? _renderKey;
     private readonly Dictionary<BlockPos, AreaHologramCache> _cache = new();
+    private readonly Dictionary<BlockPos, AreaHologramCache> _nextCache = new();
+    private readonly Vec3d _worldPos = new();
+    private readonly Vec3d _eyePos = new();
 
     private long _lastCacheRefreshMs;
     private int _lastCacheRefreshPx;
@@ -72,7 +75,8 @@ public class AreaHologramRenderer : IRenderer, IDisposable
         if (stage != EnumRenderStage.Ortho) return;
         if (_capi?.World?.Player?.Entity?.Pos == null) return;
 
-        var plrPos = _capi.World.Player.Entity.Pos;
+        var playerEntity = _capi.World.Player.Entity;
+        var plrPos = playerEntity.Pos;
         int px = (int)Math.Floor(plrPos.X);
         int py = (int)Math.Floor(plrPos.Y);
         int pz = (int)Math.Floor(plrPos.Z);
@@ -84,7 +88,7 @@ public class AreaHologramRenderer : IRenderer, IDisposable
         if (_cache.Count == 0) return;
 
         var rapi = _capi.Render;
-        var eyePos = plrPos.XYZ.AddCopy(0, _capi.World.Player.Entity.LocalEyePos.Y, 0);
+        _eyePos.Set(plrPos.X, plrPos.Y + playerEntity.LocalEyePos.Y, plrPos.Z);
 
         foreach (var entry in _cache.Values)
         {
@@ -93,31 +97,42 @@ public class AreaHologramRenderer : IRenderer, IDisposable
             var pos = entry.Source.Position;
             if (pos == null) continue;
 
-            var worldPos = new Vec3d(pos.X + 0.5, pos.Y + entry.Source.GetHologramHeightOffset(), pos.Z + 0.5);
+            _worldPos.Set(pos.X + 0.5, pos.Y + entry.Source.GetHologramHeightOffset(), pos.Z + 0.5);
 
-            double dx = plrPos.X - worldPos.X;
-            double dy = plrPos.Y - worldPos.Y;
-            double dz = plrPos.Z - worldPos.Z;
+            double dx = plrPos.X - _worldPos.X;
+            double dy = plrPos.Y - _worldPos.Y;
+            double dz = plrPos.Z - _worldPos.Z;
             float range = entry.Source.GetHologramRange();
             if (dx * dx + dy * dy + dz * dz > range * range) continue;
 
-            if (!entry.Source.IsHologramVisibleThroughWalls())
-            {
-                if (nowMs - entry.LastOcclusionCheckMs >= OcclusionCheckIntervalMs)
-                {
-                    entry.IsOccluded = HologramRenderUtils.IsOccluded(_capi, eyePos, worldPos, pos);
-                    entry.LastOcclusionCheckMs = nowMs;
-                }
-
-                if (entry.IsOccluded) continue;
-            }
-
-            var screenPos = MatrixToolsd.Project(worldPos,
+            var screenPos = MatrixToolsd.Project(_worldPos,
                 rapi.PerspectiveProjectionMat,
                 rapi.PerspectiveViewMat,
                 rapi.FrameWidth,
                 rapi.FrameHeight);
             if (screenPos.Z < 0.0) continue;
+
+            float scale = HologramRenderUtils.ComputeScale((float)screenPos.Z);
+            if (entry.Texture != null && entry.Texture.IsValid)
+            {
+                float cw = scale * entry.Texture.Width;
+                float ch = scale * entry.Texture.Height;
+                float cx = (float)screenPos.X - cw / 2f;
+                float cy = rapi.FrameHeight - (float)screenPos.Y - ch;
+                if (cx + cw < 0 || cx > rapi.FrameWidth || cy + ch < 0 || cy > rapi.FrameHeight)
+                    continue;
+            }
+
+            if (!entry.Source.IsHologramVisibleThroughWalls())
+            {
+                if (nowMs - entry.LastOcclusionCheckMs >= OcclusionCheckIntervalMs)
+                {
+                    entry.IsOccluded = HologramRenderUtils.IsOccluded(_capi, _eyePos, _worldPos, pos);
+                    entry.LastOcclusionCheckMs = nowMs;
+                }
+
+                if (entry.IsOccluded) continue;
+            }
 
             long version = entry.Source.GetHologramVersion();
             if (entry.Texture == null || entry.Texture.Version != version || !entry.Texture.IsValid)
@@ -128,14 +143,12 @@ public class AreaHologramRenderer : IRenderer, IDisposable
                 string? text = entry.Source.GetHologramText();
                 if (string.IsNullOrWhiteSpace(text)) continue;
 
-                entry.Texture?.Dispose();
                 var options = GetOptionsForSource(entry.Source);
-                entry.Texture = HologramTextureGenerator.Generate(_capi, text, options, version);
+                entry.Texture = HologramTextureGenerator.Generate(_capi, text, options, version, entry.Texture);
             }
 
             if (entry.Texture?.Texture == null || entry.Texture.Texture.TextureId == 0) continue;
 
-            float scale = HologramRenderUtils.ComputeScale((float)screenPos.Z);
             float w = scale * entry.Texture.Width;
             float h = scale * entry.Texture.Height;
             float posx = (float)screenPos.X - w / 2f;
@@ -163,11 +176,11 @@ public class AreaHologramRenderer : IRenderer, IDisposable
 
     private void RefreshCache(int px, int py, int pz, long nowMs)
     {
-        var next = new Dictionary<BlockPos, AreaHologramCache>();
         if (_capi == null) return;
         var blockAccessor = _capi.World.BlockAccessor;
         if (blockAccessor == null) return;
 
+        _nextCache.Clear();
         int chunkSize = GlobalConstants.ChunkSize;
         int minCx = DivFloor(px - _range, chunkSize);
         int maxCx = DivFloor(px + _range, chunkSize);
@@ -182,6 +195,8 @@ public class AreaHologramRenderer : IRenderer, IDisposable
             {
                 for (int cz = minCz; cz <= maxCz; cz++)
                 {
+                    if (_nextCache.Count >= _maxSources) break;
+
                     var chunk = blockAccessor.GetChunk(cx, cy, cz);
                     if (chunk == null || chunk.Disposed) continue;
 
@@ -190,11 +205,12 @@ public class AreaHologramRenderer : IRenderer, IDisposable
 
                     foreach (var kvp in blockEntities)
                     {
-                        if (next.Count >= _maxSources) break;
+                        if (_nextCache.Count >= _maxSources) break;
 
                         // Key type differs between game versions (BlockPos in 1.22, packed int in 1.23).
-                        var bePos = kvp.Value?.Pos;
-                        if (bePos == null) continue;
+                        var be = kvp.Value;
+                        var bePos = be?.Pos;
+                        if (be == null || bePos == null) continue;
 
                         int dx = bePos.X - px;
                         if (dx < -_range || dx > _range) continue;
@@ -203,29 +219,26 @@ public class AreaHologramRenderer : IRenderer, IDisposable
                         int dy = bePos.Y - py;
                         if (dy < -_yRange || dy > _yRange) continue;
 
-                        var source = _sourceFactory(kvp.Value);
+                        var source = _sourceFactory(be);
                         if (source == null || !source.IsHologramVisible()) continue;
 
                         string? text = source.GetHologramText();
                         if (string.IsNullOrWhiteSpace(text)) continue;
 
-                        if (next.ContainsKey(bePos)) continue;
+                        if (_nextCache.ContainsKey(bePos)) continue;
 
-                        if (_cache.TryGetValue(bePos, out var existing)
-                            && existing.Texture != null
-                            && existing.Texture.Version == source.GetHologramVersion())
+                        if (_cache.TryGetValue(bePos, out var existing))
                         {
-                            next[bePos] = existing;
+                            existing.Source = source;
+                            _nextCache[bePos] = existing;
                             continue;
                         }
 
-                        long version = source.GetHologramVersion();
-                        var options = GetOptionsForSource(source);
-                        var texture = HologramTextureGenerator.Generate(_capi, text, options, version);
-                        next[bePos] = new AreaHologramCache
+                        // Defer texture creation to OnRenderFrame so MaxTextureRegensPerFrame bounds frame time.
+                        _nextCache[bePos] = new AreaHologramCache
                         {
                             Source = source,
-                            Texture = texture,
+                            Texture = null,
                             LastOcclusionCheckMs = long.MinValue
                         };
                     }
@@ -235,13 +248,14 @@ public class AreaHologramRenderer : IRenderer, IDisposable
 
         foreach (var kvp in _cache)
         {
-            if (!next.ContainsKey(kvp.Key))
+            if (!_nextCache.ContainsKey(kvp.Key))
                 kvp.Value.Texture?.Dispose();
         }
 
         _cache.Clear();
-        foreach (var kvp in next)
+        foreach (var kvp in _nextCache)
             _cache[kvp.Key] = kvp.Value;
+        _nextCache.Clear();
 
         _lastCacheRefreshMs = nowMs;
         _lastCacheRefreshPx = px;

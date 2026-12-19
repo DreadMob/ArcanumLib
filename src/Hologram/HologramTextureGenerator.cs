@@ -20,41 +20,58 @@ public static class HologramTextureGenerator
     /// <returns>A hologram texture. The underlying <see cref="LoadedTexture" /> may be null if the text is empty.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="capi" /> is <see langword="null" />.</exception>
     public static HologramTexture Generate(ICoreClientAPI capi, string? text, HologramTextureOptions options, long version)
+        => Generate(capi, text, options, version, existing: null);
+
+    /// <summary>
+    /// Creates or updates a Cairo-backed texture for the given text and options, reusing <paramref name="existing" />'s
+    /// OpenGL texture handle in-place when provided to avoid texture churn on ticking holograms.
+    /// </summary>
+    public static HologramTexture Generate(ICoreClientAPI capi, string? text, HologramTextureOptions options, long version, HologramTexture? existing)
     {
         if (capi == null) throw new ArgumentNullException(nameof(capi));
         if (options == null) throw new ArgumentNullException(nameof(options));
 
         if (string.IsNullOrWhiteSpace(text))
+        {
+            existing?.Dispose();
             return new HologramTexture();
+        }
 
         var rawLines = text.Split('\n');
-        string[] lines = options.MaxLines > 0 && rawLines.Length > options.MaxLines
-            ? rawLines[..options.MaxLines]
-            : rawLines;
+        int lineCount = options.MaxLines > 0 && rawLines.Length > options.MaxLines
+            ? options.MaxLines
+            : rawLines.Length;
+
+        var trimmedLines = new string[lineCount];
+        var lineWidths = new double[lineCount];
 
         int width = (int)options.LineWidth;
         double lineHeight = options.FontSize * options.LineHeightMultiplier;
-        double height = options.PaddingTop + options.FontSize + (lines.Length - 1) * lineHeight + options.PaddingBottom;
+        double height = options.PaddingTop + options.FontSize + (lineCount - 1) * lineHeight + options.PaddingBottom;
 
-        // Measure each line so the texture is wide enough.
-        using var tmpSurface = new ImageSurface(Format.Argb32, 1, 1);
-        using var tmpCtx = new Context(tmpSurface);
-        tmpCtx.SelectFontFace(options.FontFace, options.FontSlant, options.FontWeight);
-        tmpCtx.SetFontSize(options.FontSize);
-        foreach (var raw in lines)
+        // Measure each line once so the texture is wide enough and the draw pass can reuse widths.
+        using (var tmpSurface = new ImageSurface(Format.Argb32, 1, 1))
+        using (var tmpCtx = new Context(tmpSurface))
         {
-            string line = raw.Trim();
-            if (string.IsNullOrEmpty(line)) continue;
-            var ext = tmpCtx.TextExtents(line);
-            double needed = ext.Width + options.PaddingX * 2;
-            if (needed > width)
-                width = (int)Math.Ceiling(needed);
+            tmpCtx.SelectFontFace(options.FontFace, options.FontSlant, options.FontWeight);
+            tmpCtx.SetFontSize(options.FontSize);
+            for (int i = 0; i < lineCount; i++)
+            {
+                string line = rawLines[i].Trim();
+                trimmedLines[i] = line;
+                if (line.Length == 0) continue;
+                var ext = tmpCtx.TextExtents(line);
+                lineWidths[i] = ext.Width;
+                double needed = ext.Width + options.PaddingX * 2;
+                if (needed > width)
+                    width = (int)Math.Ceiling(needed);
+            }
         }
 
         int textureWidth = Math.Max(2, width);
         int textureHeight = Math.Max(2, (int)Math.Ceiling(height));
-        var surface = new ImageSurface(Format.Argb32, textureWidth, textureHeight);
-        var ctx = new Context(surface);
+        using var surface = new ImageSurface(Format.Argb32, textureWidth, textureHeight);
+        using var ctx = new Context(surface);
 
         if (options.DrawBackground)
             DrawBackground(ctx, width, height, options);
@@ -62,11 +79,12 @@ public static class HologramTextureGenerator
         ctx.SelectFontFace(options.FontFace, options.FontSlant, options.FontWeight);
         ctx.SetFontSize(options.FontSize);
 
+        RGBA textColor = options.TextColor ?? new RGBA(0.95, 0.95, 0.95, 1.0);
         double y = options.PaddingTop + options.FontSize;
-        for (int i = 0; i < lines.Length; i++)
+        for (int i = 0; i < lineCount; i++)
         {
-            string line = lines[i].Trim();
-            if (string.IsNullOrEmpty(line))
+            string line = trimmedLines[i];
+            if (line.Length == 0)
             {
                 y += lineHeight * 0.5;
                 continue;
@@ -75,10 +93,7 @@ public static class HologramTextureGenerator
             bool handled = options.RenderLine?.RenderLine(ctx, i, line, width, y, lineHeight) ?? false;
             if (!handled)
             {
-                RGBA textColor = options.TextColor ?? new RGBA(0.95, 0.95, 0.95, 1.0);
-
-                var ext = ctx.TextExtents(line);
-                double x = options.Centered ? (width - ext.Width) / 2.0 : options.PaddingX;
+                double x = options.Centered ? (width - lineWidths[i]) / 2.0 : options.PaddingX;
 
                 if (options.ShadowColor is RGBA shadow)
                 {
@@ -95,11 +110,15 @@ public static class HologramTextureGenerator
             y += lineHeight;
         }
 
-        var texture = new LoadedTexture(capi);
+        var texture = existing?.Texture ?? new LoadedTexture(capi);
         capi.Gui.LoadOrUpdateCairoTexture(surface, true, ref texture);
 
-        ctx.Dispose();
-        surface.Dispose();
+        if (existing != null)
+        {
+            existing.Texture = texture;
+            existing.Version = version;
+            return existing;
+        }
 
         return new HologramTexture { Texture = texture, Version = version };
     }

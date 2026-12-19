@@ -16,6 +16,8 @@ public class SingleHologramRenderer : IRenderer, IDisposable
     private readonly IHologramTextSource _source;
     private readonly HologramTextureOptions _options;
     private readonly string? _renderKey;
+    private readonly Vec3d _worldPos = new();
+    private readonly Vec3d _eyePos = new();
     private HologramTexture? _texture;
     private long _lastOcclusionCheckMs = long.MinValue;
     private bool _isOccluded;
@@ -54,57 +56,67 @@ public class SingleHologramRenderer : IRenderer, IDisposable
         if (_capi?.World?.Player?.Entity?.Pos == null) return;
         if (!_source.IsHologramVisible()) return;
 
-        var plrPos = _capi.World.Player.Entity.Pos;
+        var playerEntity = _capi.World.Player.Entity;
+        var plrPos = playerEntity.Pos;
         var pos = _source.Position;
-        var worldPos = new Vec3d(pos.X + 0.5, pos.Y + _source.GetHologramHeightOffset(), pos.Z + 0.5);
+        _worldPos.Set(pos.X + 0.5, pos.Y + _source.GetHologramHeightOffset(), pos.Z + 0.5);
 
-        double dx = plrPos.X - worldPos.X;
-        double dy = plrPos.Y - worldPos.Y;
-        double dz = plrPos.Z - worldPos.Z;
+        double dx = plrPos.X - _worldPos.X;
+        double dy = plrPos.Y - _worldPos.Y;
+        double dz = plrPos.Z - _worldPos.Z;
         float range = _source.GetHologramRange();
         if (dx * dx + dy * dy + dz * dz > range * range) return;
+
+        var rapi = _capi.Render;
+        var screenPos = MatrixToolsd.Project(_worldPos,
+            rapi.PerspectiveProjectionMat,
+            rapi.PerspectiveViewMat,
+            rapi.FrameWidth,
+            rapi.FrameHeight);
+        if (screenPos.Z < 0.0) return;
+
+        float scale = HologramRenderUtils.ComputeScale((float)screenPos.Z);
+        if (_texture != null && _texture.IsValid)
+        {
+            float cw = scale * _texture.Width;
+            float ch = scale * _texture.Height;
+            float cx = (float)screenPos.X - cw / 2f;
+            float cy = rapi.FrameHeight - (float)screenPos.Y - ch;
+            if (cx + cw < 0 || cx > rapi.FrameWidth || cy + ch < 0 || cy > rapi.FrameHeight)
+                return;
+        }
 
         if (!_source.IsHologramVisibleThroughWalls())
         {
             long nowMs = _capi.InWorldEllapsedMilliseconds;
             if (nowMs - _lastOcclusionCheckMs >= OcclusionCheckIntervalMs)
             {
-                var eyePos = plrPos.XYZ.AddCopy(0, _capi.World.Player.Entity.LocalEyePos.Y, 0);
-                _isOccluded = HologramRenderUtils.IsOccluded(_capi, eyePos, worldPos, pos);
+                _eyePos.Set(plrPos.X, plrPos.Y + playerEntity.LocalEyePos.Y, plrPos.Z);
+                _isOccluded = HologramRenderUtils.IsOccluded(_capi, _eyePos, _worldPos, pos);
                 _lastOcclusionCheckMs = nowMs;
             }
             if (_isOccluded) return;
         }
 
-        var screenPos = MatrixToolsd.Project(worldPos,
-            _capi.Render.PerspectiveProjectionMat,
-            _capi.Render.PerspectiveViewMat,
-            _capi.Render.FrameWidth,
-            _capi.Render.FrameHeight);
-        if (screenPos.Z < 0.0) return;
-
-        string? text = _source.GetHologramText();
-        if (string.IsNullOrWhiteSpace(text)) return;
-
         long version = _source.GetHologramVersion();
         if (_texture == null || _texture.Version != version || !_texture.IsValid)
         {
-            _texture?.Dispose();
-            _texture = HologramTextureGenerator.Generate(_capi, text, _options, version);
+            string? text = _source.GetHologramText();
+            if (string.IsNullOrWhiteSpace(text)) return;
+            _texture = HologramTextureGenerator.Generate(_capi, text, _options, version, _texture);
         }
 
         if (_texture?.Texture == null || _texture.Texture.TextureId == 0) return;
 
-        float scale = HologramRenderUtils.ComputeScale((float)screenPos.Z);
         float w = scale * _texture.Width;
         float h = scale * _texture.Height;
         float posx = (float)screenPos.X - w / 2f;
-        float posy = _capi.Render.FrameHeight - (float)screenPos.Y - h;
+        float posy = rapi.FrameHeight - (float)screenPos.Y - h;
 
-        if (posx + w < 0 || posx > _capi.Render.FrameWidth || posy + h < 0 || posy > _capi.Render.FrameHeight)
+        if (posx + w < 0 || posx > rapi.FrameWidth || posy + h < 0 || posy > rapi.FrameHeight)
             return;
 
-        _capi.Render.Render2DTexture(_texture.Texture.TextureId, posx, posy, w, h, 20f);
+        rapi.Render2DTexture(_texture.Texture.TextureId, posx, posy, w, h, 20f);
     }
 
     /// <summary>Invalidates the cached texture so it is rebuilt on the next frame.</summary>
@@ -112,6 +124,7 @@ public class SingleHologramRenderer : IRenderer, IDisposable
     {
         _texture?.Dispose();
         _texture = null;
+        _lastOcclusionCheckMs = long.MinValue;
     }
 
     /// <summary>Immediately invalidates the cached texture.</summary>
