@@ -14,7 +14,7 @@ namespace ArcanumLib.Gui.Map;
 
 /// <summary>
 /// Client-side terrain thumbnails per chunk column (32×32 px) in the vanilla
-/// world-map parchment style, for GUI maps that are not the vanilla world map.
+/// world-map style, for GUI maps that are not the vanilla world map.
 /// <para>
 /// Two sources, newest wins: (1) the client's own world-map cache DB
 /// (<c>Maps/&lt;save&gt;.db</c> — every piece vanilla ever rendered, so explored
@@ -201,7 +201,7 @@ public sealed class ChunkTerrainSource : IDisposable
             for (int i = 0; i < src.Length; i++)
             {
                 uint c = (uint)src[i];   // vanilla stores RGBA bytes (0xAABBGGRR)
-                dst[i] = (int)(0xFF000000u | ((c & 0xFFu) << 16) | (c & 0xFF00u) | ((c >> 16) & 0xFFu));
+                dst[i] = (int)(0xFF000000u | SwapRedBlue(c));
             }
             return dst;
         }
@@ -251,7 +251,10 @@ public sealed class ChunkTerrainSource : IDisposable
     private int[]? Render(int cx, int cz)
     {
         if (!IsLoaded(cx, cz)) return null;
-        EnsureColors();
+        bool accurate = UseBlockColors(capi.World.Config.GetAsBool("colorAccurateWorldmap"), capi.World.Player.Privileges);
+        float weight = (float)capi.World.Config.GetDecimal("colorRandomizationWeight", 0.6);
+        var pos = new BlockPos(0);
+        if (!accurate) EnsureColors();
         var ba = capi.World.BlockAccessor;
         int cyCount = ba.MapSizeY / Size;
         var chunks = new IWorldChunk[cyCount];
@@ -271,7 +274,7 @@ public sealed class ChunkTerrainSource : IDisposable
             int cy = h / Size;
             if (cy >= cyCount) { ids[i] = 0; continue; }
             int id = chunks[cy].UnpackAndReadBlock(MapUtil.Index3d(x, h % Size, z, Size, Size), BlockLayersAccess.FluidOrSolid);
-            if (id < blocks.Count && blocks[id].BlockMaterial == EnumBlockMaterial.Snow && h > 0)
+            if (!accurate && id < blocks.Count && blocks[id].BlockMaterial == EnumBlockMaterial.Snow && h > 0)
             {
                 h--; cy = h / Size;
                 id = chunks[cy].UnpackAndReadBlock(MapUtil.Index3d(x, h % Size, z, Size, Size), BlockLayersAccess.FluidOrSolid);
@@ -283,12 +286,20 @@ public sealed class ChunkTerrainSource : IDisposable
         {
             int x = i % Size, z = i / Size;
             var b = blocks[ids[i]];
-            uint rgb = colors![block2Color![ids[i]]];
-            if (IsLake(b))
+            uint rgb;
+            if (accurate)
+            {
+                pos.Set(cx * Size + x, heights[i], cz * Size + z);
+                int color = b.GetColor(capi, pos);
+                int sample = b.GetRandomColor(capi, pos, BlockFacing.UP, GameMath.MurmurHash3Mod(pos.X, pos.Y, pos.Z, 30));
+                rgb = SwapRedBlue((uint)ColorUtil.ColorOverlay(color, (int)SwapRedBlue((uint)sample), weight));
+            }
+            else rgb = colors![block2Color![ids[i]]];
+            if (!accurate && IsLake(b))
             {
                 bool edge = (x > 0 && !IsLake(blocks[ids[i - 1]])) || (x < Size - 1 && !IsLake(blocks[ids[i + 1]]))
                          || (z > 0 && !IsLake(blocks[ids[i - Size]])) || (z < Size - 1 && !IsLake(blocks[ids[i + Size]]));
-                if (edge) rgb = colors[waterEdgeIdx];
+                if (edge) rgb = colors![waterEdgeIdx];
                 outPx[i] = (int)(0xFF000000u | rgb);
                 continue;
             }
@@ -306,6 +317,11 @@ public sealed class ChunkTerrainSource : IDisposable
         }
         return outPx;
     }
+
+    internal static bool UseBlockColors(bool enabled, string[]? privileges)
+        => enabled || Array.IndexOf(privileges ?? Array.Empty<string>(), "colorAccurateWorldmap") >= 0;
+
+    internal static uint SwapRedBlue(uint c) => ((c & 255) << 16) | (c & 0xff00) | ((c >> 16) & 255);
 
     private static uint Mul(uint rgb, float f)
     {
