@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `ArcanumLib.Schematics` — incremental scanning and construction, versioned block palettes, packed Vintage Story import and export, rotation, reflection, material budgets, cell highlights, server checkpoints, claim checks and typed events.
 - `ArcanumServices.GetForSide<T>(EnumAppSide)` / `ArcanumServices.GetFor<T>(ICoreAPI?)` and `ArcanumServiceRegistry.GetForSide` — side-aware lookup: the side's own scope, then Global, then World, never the other side's instance. The unscoped `Get<T>()` keeps its search order.
 - `IDeferredWorkService.Stop(EnumAppSide)` (default: `Stop()`) and `DeferredWorkService.Stop(EnumAppSide)` — stop one side's scheduler.
 - `ActionExecutorService.GetRemainingCooldown(string playerUid, string actionId, ICoreServerAPI)` and `ActionExecutorService.ClearCooldowns(string playerUid)`.

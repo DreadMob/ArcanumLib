@@ -57,6 +57,7 @@ Shared block, vehicle and player-data features driven from JSON.
 | [Blocks]({{ site.baseurl }}{% link Blocks.md %}) | `arcanumlib.FacePlayer`, multiblock forwarding and reach, ground piles of one-per-stack items. |
 | [Clock]({{ site.baseurl }}{% link Clock.md %}) | Data-driven clock block: dials, pendulums, chimes, storm warning. |
 | [Vehicles & mounts]({{ site.baseurl }}{% link Vehicles.md %}) | `EntityBehaviorDrivable` (drive an entity from its seat) `RiderPoses`, `WheelClip` (speed-driven client clips), `SeatExit` (stand up beside a seat). |
+| [Schematics]({{ site.baseurl }}{% link Schematics.md %}) | Scan, transform, preview and build approved blocks with material accounting and save checkpoints. |
 | [Machine claims]({{ site.baseurl }}{% link MachineClaims.md %}) | `MachineClaims.MayWork`: quiet land-claim test for machines in tick paths, throttled message to the driver. |
 | [Player animations]({{ site.baseurl }}{% link PlayerAnimations.md %}) | Custom player animations from `config/playeranimations/`, synced to every client. |
 | [Account transfer]({{ site.baseurl }}{% link PlayerTransfer.md %}) | `/arcanum transfer`: move a player's progress to another account through registered participants. |

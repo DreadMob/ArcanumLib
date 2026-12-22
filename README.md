@@ -26,6 +26,7 @@ The library is built around a few headline features that have no vanilla equival
 - **ModDataStore** — versioned per-savegame persistence with schema migrations. Replaces raw `StoreData` string dictionaries.
 - **PityTracker** — per-player pity/guarantee counters for loot systems.
 - **Account transfer** — `/arcanum transfer` moves a player's progress to another account through every mod that registered its data, with shared merge rules.
+- **[Schematics](docs/Schematics.md)** — incremental scans, palette storage, native schematic exchange, transforms, material planning, client highlights and resumable construction.
 - **Shared blocks & vehicles** — face-the-player placement, multiblock forwarding and reach, ground piles, a data-driven clock, a drivable-entity behavior and see-through entity glass, all usable from JSON.
 
 Beyond those, the library ships thinner helpers (color structs, wildcard matching, watched-attributes helpers, damage source factories, etc.) collected under [Misc Helpers](docs/MiscHelpers.md) so they don't dilute the main feature pages.
