@@ -14,7 +14,7 @@ namespace ArcanumLib.Blocks.Clock;
 /// Hours are laid out around an analog clock face; each hour is a clock hand
 /// that can be clicked to toggle whether the clock chimes at that hour.
 /// </summary>
-public class GuiDialogClock : GuiDialog
+public class GuiDialogClock : GuiDialog, IClockSettingsDialog
 {
     private const int PacketSave = BlockEntityClock.PacketSave;
 
