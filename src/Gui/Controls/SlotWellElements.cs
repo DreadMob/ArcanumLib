@@ -1,5 +1,7 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using Cairo;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -11,22 +13,71 @@ using ArcanumLib.Gui.Theme;
 namespace ArcanumLib.Gui.Controls;
 
 /// <summary>
-/// Static recessed-brass well — the backing plate under the blueprint,
-/// fuel and output <see cref="GuiElementFittedSlot"/>s.
+/// Vanilla inventory backing for fitted/read-only carrier cells. We deliberately
+/// use the game's slot renderer rather than maintain a second slot skin.
+/// This is still a passive background: the paired inventory control owns
+/// input, packets, stack overlays and tooltip state.
 /// </summary>
 public class GuiElementSlotWell : GuiElement
 {
-    /// <param name="capi">The client API instance.</param>
-    /// <param name="bounds">Well bounds.</param>
+    private readonly record struct StyleKey(int Size, float Scale, double Radius, string Back, string Front);
+    private sealed record Raster(byte[] Pixels, int Width, int Height, int Stride);
+    private static readonly Dictionary<StyleKey, Raster> Cache = new();
+
     public GuiElementSlotWell(ICoreClientAPI capi, ElementBounds bounds)
         : base(capi, bounds) { }
 
-    /// <inheritdoc />
     public override void ComposeElements(Context ctx, ImageSurface surface)
     {
         Bounds.CalcWorldBounds();
-        BrassTheme.DrawRecessedWell(ctx, Bounds.bgDrawX, Bounds.bgDrawY,
-            Bounds.OuterWidth, Bounds.OuterHeight, ArcanumGuiTheme.Palette);
+        PaintNative(api, ctx, Bounds.bgDrawX, Bounds.bgDrawY, Bounds.OuterWidth, Bounds.OuterHeight);
+    }
+
+    /// <summary>Copies the actual native slot raster into a caller's Cairo
+    /// composition. A bounded CPU cache prevents a texture upload for every
+    /// individual well on a recipe-scroll recompose. No GPU texture is retained.
+    /// Vanilla's special inventory icons/colours remain the native grid's job;
+    /// fitted recipe ghosts and labels are applied above this plain background.</summary>
+    public static void PaintNative(ICoreClientAPI capi, Context ctx, double x, double y, double w, double h)
+    {
+        if (w <= 0 || h <= 0) return;
+        int side = Math.Max(1, (int)Math.Round(Math.Min(w, h)));
+        var back = GuiStyle.DialogSlotBackColor;
+        var front = GuiStyle.DialogSlotFrontColor;
+        var key = new StyleKey(side, RuntimeEnv.GUIScale, GuiStyle.ElementBGRadius,
+            string.Join(",", back), string.Join(",", front));
+        Raster raster;
+        lock (Cache)
+        {
+            if (!Cache.TryGetValue(key, out raster!))
+            {
+                Raster? captured = null;
+                // This public engine API is also used by the vanilla slot grid.
+                // Its drawing callback runs after the two blurs and border.
+                int temporary = GuiElementItemSlotGridBase.DrawSlotBackground(capi, side, side,
+                    back, front, native =>
+                    {
+                        using var source = (ImageSurface)native.GetTarget();
+                        source.Flush();
+                        captured = new Raster(source.Data, source.Width, source.Height, source.Stride);
+                    });
+                if (temporary > 0) capi.Gui.DeleteTexture(temporary);
+                raster = captured ?? throw new InvalidOperationException("Vanilla slot did not compose its backing.");
+                if (Cache.Count >= 24) Cache.Clear();
+                Cache[key] = raster;
+            }
+        }
+        using var image = new ImageSurface(Format.Argb32, raster.Width, raster.Height);
+        Marshal.Copy(raster.Pixels, 0, image.DataPtr, raster.Pixels.Length);
+        image.MarkDirty();
+        ctx.Save();
+        ctx.Rectangle(x, y, w, h);
+        ctx.Clip();
+        ctx.Translate(x, y);
+        ctx.Scale(w / raster.Width, h / raster.Height);
+        ctx.SetSourceSurface(image, 0, 0);
+        ctx.Paint();
+        ctx.Restore();
     }
 }
 
@@ -120,7 +171,15 @@ public class GuiElementFittedSlot : GuiElement
         _countTex = null;
     }
 
-    private static readonly int HoverTint = ColorUtil.ColorFromRgba(255, 255, 255, 50);
+    protected static int HoverTint
+    {
+        get
+        {
+            var c = GuiStyle.ActiveSlotColor;
+            // RenderRectangle consumes packed BGRA from its shader.
+            return ColorUtil.ColorFromRgba((int)(c[2] * 255), (int)(c[1] * 255), (int)(c[0] * 255), 50);
+        }
+    }
     private bool _hover;
 
     /// <summary>Tracks hover for the highlight and fires the vanilla slot enter/leave
