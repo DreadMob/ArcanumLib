@@ -28,10 +28,10 @@ public class BlockEntityClock : BlockEntity
     private long nextWarningNoteAtMs;
     private bool tock;
     private ClockRenderer? renderer;
-    private GuiDialogClock? clientDialog;
+    private GuiDialog? clientDialog;
 
     internal const int PacketOpenGui = 4000;
-    internal const int PacketSave = 4001;
+    public const int PacketSave = 4001;
     private const int DefaultEnabledHours = 0xFFFFFF;
     private int _enabledChimeHours = DefaultEnabledHours;
 
@@ -100,7 +100,7 @@ public class BlockEntityClock : BlockEntity
     {
         base.FromTreeAttributes(tree, worldAccessForResolve);
         _enabledChimeHours = tree.GetInt("enabledChimeHours", DefaultEnabledHours);
-        clientDialog?.UpdateFromServer(BuildSettingsData());
+        (clientDialog as IClockSettingsDialog)?.UpdateFromServer(BuildSettingsData());
     }
 
     internal void OnInteract(IPlayer byPlayer)
@@ -158,13 +158,17 @@ public class BlockEntityClock : BlockEntity
         }
         else
         {
-            clientDialog.UpdateFromServer(data);
+            (clientDialog as IClockSettingsDialog)?.UpdateFromServer(data);
         }
     }
 
+    /// <summary>Mods can supply their own themed clock settings dialog. The save packet and settings data remain shared.</summary>
+    protected virtual GuiDialog CreateSettingsDialog(ICoreClientAPI capi, ClockSettingsData data)
+        => new GuiDialogClock(Pos, capi, data, Config.LangPrefix);
+
     private void OpenDialog(ICoreClientAPI capi, ClockSettingsData data)
     {
-        clientDialog = new GuiDialogClock(Pos, capi, data, Config.LangPrefix);
+        clientDialog = CreateSettingsDialog(capi, data);
         clientDialog.TryOpen();
         clientDialog.OnClosed += () =>
         {
