@@ -57,6 +57,6 @@ Positions are shape pixels (0…16 per block) of the block's own shape before it
 
 ## Custom settings dialog
 
-Register a subclass of `BlockEntityClock` as the block entity. Override `CreateSettingsDialog(ICoreClientAPI capi, ClockSettingsData data)` to return a fresh, unopened `GuiDialog`. The [compiled example](../tests/Consumer/ExampleClock.cs) keeps the standard layout and changes the translation prefix. Supply the corresponding keys in your mod before registering it.
+Register a subclass of `BlockEntityClock` as the block entity. Override `CreateSettingsDialog(ICoreClientAPI capi, ClockSettingsData data)` to return a fresh, unopened `GuiDialog`. The [compiled example](https://github.com/DreadMob/ArcanumLib/blob/master/tests/Consumer/ExampleClock.cs) keeps the standard layout and changes the translation prefix. Supply the corresponding keys in your mod before registering it.
 
 For a new layout, implement `IClockSettingsDialog.UpdateFromServer(ClockSettingsData data)` on your dialog. Apply the server value without sending it back. When the player saves, send the serialized `ClockSettingsData` to the block position with `BlockEntityClock.PacketSave`. Bit zero of `EnabledHours` represents midnight, bit 23 represents 23:00 and zero disables all chimes. The block entity opens and closes the dialog.
