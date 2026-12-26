@@ -22,7 +22,6 @@ public class ArcanumLibModSystem : ModSystem
 {
     private ArcanumRuntime? _runtime;
     private EnumAppSide _runtimeSide;
-    private bool _lifecycleRegistered;
     private bool _groundPiles;
     private bool _clientSide;
 
@@ -60,7 +59,7 @@ public class ArcanumLibModSystem : ModSystem
         _runtime.Api = api;
 
         WireStaticLogSink(api);
-        RegisterLifecycleHandlers();
+        _runtime.RegisterWorldRegistriesOnce();
 
         _runtime.Services.Register<ICoreAPI>(api, ArcanumServiceScope.Global);
         _runtime.Initialize();
@@ -127,16 +126,9 @@ public class ArcanumLibModSystem : ModSystem
         _runtimeSide = api.Side;
         _runtime.Api = api;
         WireStaticLogSink(api);
-        RegisterLifecycleHandlers();
+        _runtime.RegisterWorldRegistriesOnce();
         _runtime.Services.Register<ICoreAPI>(api, ArcanumServiceScope.Global);
         _runtime.Initialize();
-    }
-
-    private void RegisterLifecycleHandlers()
-    {
-        if (_lifecycleRegistered) return;
-        _lifecycleRegistered = true;
-        RegisterWorldRegistries();
     }
 
     /// <summary>Static registries emptied with the world (<see cref="ArcanumLifecycle.DisposeAll" />).</summary>
@@ -198,18 +190,25 @@ public class ArcanumLibModSystem : ModSystem
     /// </summary>
     public override void Dispose()
     {
-        GroundStorageCullFacesPatch.Dispose();
-        DisplayCullFacesPatch.Dispose();
-        AtlasMipGridPatch.Dispose();
-        LiquidMeshGuardPatch.Dispose();
-        ArcanumLib.Entities.SeatBodyLock.Dispose();
+        if (_clientSide)
+        {
+            // The integrated server can stop first. Only the installing client owns these patches and GL resources.
+            _clientSide = false;
+            GroundStorageCullFacesPatch.Dispose();
+            DisplayCullFacesPatch.Dispose();
+            AtlasMipGridPatch.Dispose();
+            LiquidMeshGuardPatch.Dispose();
+            ArcanumLib.Entities.SeatBodyLock.Dispose();
+            Gui.ArcanumTexturePool.DisposeAll();
+        }
         if (_groundPiles) { ArcanumLib.Blocks.GroundPiles.Dispose(); _groundPiles = false; }
-        // GL textures: freed here, on the client's main thread (the lifecycle may run on the server thread)
-        if (_clientSide) { Gui.ArcanumTexturePool.DisposeAll(); _clientSide = false; }
-        _runtime?.Leave(_runtimeSide);
-        _runtime = null;
-        _lifecycleRegistered = false;
-        StaticLogSink.SetLogger(null);
+        if (_runtime != null)
+        {
+            _runtime.Leave(_runtimeSide);
+            _runtime = null;
+            if (ArcanumRuntime.Current?.Api is { } remaining) WireStaticLogSink(remaining);
+            else StaticLogSink.SetLogger(null);
+        }
         base.Dispose();
     }
 }

@@ -16,6 +16,7 @@ public sealed class ArcanumRuntime : IDisposable
     private static readonly object _currentLock = new();
     private static IArcanumRuntimeProvider? _provider;
     private bool _disposed;
+    private int _registeredWorldRegistries;
     private readonly System.Collections.Generic.HashSet<EnumAppSide> _sides = new();
 
     /// <summary>
@@ -117,11 +118,23 @@ public sealed class ArcanumRuntime : IDisposable
     {
         lock (_currentLock)
         {
-            _sides.Remove(side);
-            if (_sides.Count > 0) return;
+            if (!_sides.Remove(side) || _disposed) return;
+            if (_sides.Count > 0)
+            {
+                Side = _sides.First();
+                Api = Services.Get<ICoreAPI>(Side == EnumAppSide.Client ? ArcanumServiceScope.Client : ArcanumServiceScope.Server);
+                if (Api != null) Services.Register(Api, ArcanumServiceScope.Global);
+                return;
+            }
         }
 
         Dispose();
+    }
+
+    internal void RegisterWorldRegistriesOnce()
+    {
+        if (Interlocked.Exchange(ref _registeredWorldRegistries, 1) == 0)
+            ArcanumLibModSystem.RegisterWorldRegistries();
     }
 
     /// <summary>

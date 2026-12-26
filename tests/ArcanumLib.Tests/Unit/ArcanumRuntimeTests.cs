@@ -106,6 +106,20 @@ public class ArcanumRuntimeTests : IDisposable
     }
 
     [Fact]
+    public void Leave_RestoresApiOfSurvivingSide()
+    {
+        var runtime = ArcanumRuntime.Join(EnumAppSide.Client);
+        var client = Substitute.For<ICoreClientAPI>();
+        runtime.Services.Register<ICoreAPI>(client, ArcanumServiceScope.Client);
+        ArcanumRuntime.Join(EnumAppSide.Server);
+        runtime.Services.Register<ICoreAPI>(Substitute.For<ICoreServerAPI>());
+        runtime.Leave(EnumAppSide.Server);
+        Assert.Equal(EnumAppSide.Client, runtime.Side);
+        Assert.Same(client, runtime.Api);
+        Assert.Same(client, ArcanumServices.Get<ICoreAPI>());
+    }
+
+    [Fact]
     public void Join_SameSideAgainStartsFreshRuntime()
     {
         var first = ArcanumRuntime.Join(EnumAppSide.Server);

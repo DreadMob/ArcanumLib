@@ -236,7 +236,8 @@ public class ContractBoardAtlasTests : AtlasScenarioBase
         Assert.Equal(board.LangKey("error-demand"), board.Post(author, Draft(demand: 11), Escrow(author, 1)));
         Assert.Equal(board.LangKey("error-escrow-empty"), board.Post(author, Draft(), new InventoryGeneric(2, "empty-" + Guid.NewGuid(), Sapi)));
         var twoStacks = Escrow(author, 1);
-        twoStacks[1].Itemstack = twoStacks[0].Itemstack.Clone();
+        Assert.NotNull(twoStacks[0].Itemstack);
+        twoStacks[1].Itemstack = twoStacks[0].Itemstack!.Clone();
         Assert.Equal(board.LangKey("error-reward"), board.Post(author, Draft(), twoStacks));
         Assert.Equal(board.LangKey("error-kind-not-allowed"), board.Post(author, new BoardContract { Kind = "nope", Demand = 1 }, Escrow(author, 1)));
 
