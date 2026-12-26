@@ -10,6 +10,8 @@ version=$(python3 -c 'import json; print(json.load(open("resources/modinfo.json"
 zip="ArcanumLib-$version.zip"
 (cd artifacts && sha256sum -c "$zip.sha256")
 unzip -oq "artifacts/$zip" ArcanumLib.dll -d artifacts/sdk
+# The deterministic ZIP timestamp can leave MSBuild and Roslyn using a cached reference.
+touch artifacts/sdk/ArcanumLib.dll
 dotnet restore tests/Consumer --locked-mode
 dotnet build tests/Consumer -c Release --no-restore -warnaserror
 dotnet test tests/ArcanumLib.Tests -c Release --no-build

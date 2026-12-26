@@ -1,5 +1,6 @@
 using ArcanumLib.Blocks.Clock;
 using Newtonsoft.Json.Linq;
+using Vintagestory.API.Util;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
@@ -9,6 +10,19 @@ namespace ArcanumLib.Tests.Unit;
 
 public class ClockTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1 << 23)]
+    [InlineData(0xFFFFFF)]
+    public void ClockDialog_SavePacketPreservesTheSchedule(int hours)
+    {
+        Assert.Equal(4001, BlockEntityClock.PacketSave);
+        Assert.True(typeof(IClockSettingsDialog).IsAssignableFrom(typeof(GuiDialogClock)));
+        var bytes = SerializerUtil.Serialize(new ClockSettingsData { EnabledHours = hours });
+        var received = SerializerUtil.Deserialize<ClockSettingsData>(bytes);
+        Assert.Equal(hours, received.EnabledHours);
+    }
+
     [Theory]
     [InlineData(0, 12)]
     [InlineData(1, 1)]

@@ -40,7 +40,7 @@ SingleComposer.GetArcanumSlider("volume")!.SetValues(cfg.Volume, 0, 100, 5, "%")
 
 ## Item slots
 
-- `GuiElementSlotWell` — a recessed well drawn behind a slot.
+- `GuiElementSlotWell` — the game’s inventory background. Call `GuiElementSlotWell.PaintNative(capi, ctx, x, y, width, height)` during client Cairo composition for a custom rectangle. It draws the backing only. Keep item rendering, mouse handling and packets in the paired control. The first draw for each size and palette needs the game’s texture API.
 - `GuiElementFittedSlot(capi, bounds, inv, slotId, sendPacket, ghost, iconFrac, quota)` — one slot of a block-entity inventory, the item fitted to the cell by its real model size; `ghost` draws the wanted item dimmed while the slot is empty, `quota` shows "have/quota".
 - `GuiItemFit.Render(capi, slot, box, frac, color, dt, shading, spin, showStackSize)` — draws any stack fitted into a box. Vanilla `RenderItemstackToGui` only scales by the guiTransform, so a multi-block model spills out of its slot and a flat plate looks tiny; this projects the model's vertices through the GUI transform and fills the box, clipped. With `spin` the outline covers every turn angle so it never outgrows the box mid-turn.
 - `GuiOccluders.Add(bounds)` / `Remove(bounds)` — floating layers (dropdown lists) that 3D item icons must not draw through; `GuiItemFit` skips icons under them.

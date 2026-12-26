@@ -10,6 +10,8 @@ First stable package for Vintage Story 1.22.x from 1.22.1. Install the same ZIP 
 
 ### Changes since 1.0.0-rc.19
 
+- Clock block entities can override `CreateSettingsDialog`. Implement `IClockSettingsDialog` to receive the server schedule. The save packet stays compatible.
+- Fitted slots follow the game palette. `GuiElementSlotWell.PaintNative` draws a passive slot background with the game's own renderer.
 - Shared services survive shutdown of one of their scopes. The surviving side recovers its API, world cleanups register once, and only the client removes its rendering patches.
 - `ModConfig<T>` restores the previous value on a failing callback. Check `ConfigResultKind.CallbackFailed`. An in-memory config now survives a failed disk reload.
 - `PassportPolicy.WriteLiveCopies` can disable automatic snapshots. Invalid policies block imports until repaired. Failed ledger loads block reapplication.
