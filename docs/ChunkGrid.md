@@ -18,6 +18,8 @@ var terrain = new ChunkTerrainSource(capi);   // once per session, Dispose on sh
 composer.AddChunkGrid(ElementBounds.Fixed(0, 30, 600, 560), g =>
 {
     g.Terrain = terrain;
+    g.MaxTerrainLookupsPerFrame = 32;
+    g.MaxTerrainRendersPerFrame = 4;
     g.CenterOn(playerChunkX, playerChunkZ);
     g.IsSelectable = (cx, cz) => !IsForeign(cx, cz);
     g.PaintOverlay = (ctx, geo) => GuiElementChunkGrid.PaintCells(ctx, geo, myChunks, fill, edge, GuiElement.scaled(2));
@@ -33,4 +35,13 @@ composer.AddChunkGrid(ElementBounds.Fixed(0, 30, 600, 560), g =>
 
 The existing `new ChunkTerrainSource(capi)` keeps up to 6,000 thumbnails and retries missing tiles after 4,000 ms. The thumbnail edge of 32 pixels follows the game chunk format. For a small custom map use `new ChunkTerrainSource(capi, maxCached: 512, retryMissingMs: 2000)`. Capacity must be positive. A zero retry delay disables negative caching. Remembered misses have their own bound equal to the thumbnail capacity.
 
-The built-in grid requests visible tiles and calls `Process(8)` itself. In a custom view, call `Request(cx, cz)` for visible tiles and `Process(maxRenders: 4, maxLookups: 32)` once per tick. This caps database lookups separately from live renders. Remaining work stays queued. The one-argument overload still drains all queued lookups. Use `Invalidate(cx, cz)` after a known change and dispose the source when the client world closes.
+The grid requests visible tiles and processes the queue once per frame. Configure the grid in the setup callback. Values must be positive. These limits apply to one grid, so include all active views when tuning a shared source.
+
+| Grid property | Default | Effect |
+|---|---|---|
+| `MaxTerrainLookupsPerFrame` | `int.MaxValue` | Drain queued map database reads. Set a smaller number if panning causes stalls. |
+| `MaxTerrainRendersPerFrame` | 8 | Limit live tile generation. |
+| `TerrainRequestIntervalMs` | 500 | Delay between requests while the view stays unchanged. |
+| `TerrainRebakeMs` | 1000 | Delay between terrain-driven repaints. User interaction can repaint sooner. |
+
+In a custom view without a grid, call `Request(cx, cz)` for visible tiles and `Process(maxRenders: 4, maxLookups: 32)` once per tick. This caps database lookups separately from live renders. Remaining work stays queued. The one-argument overload still drains all queued lookups. Use `Invalidate(cx, cz)` after a known change and dispose the source when the client world closes.

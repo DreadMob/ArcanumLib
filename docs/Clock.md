@@ -46,6 +46,7 @@ Positions are shape pixels (0…16 per block) of the block's own shape before it
 | `stormSpin` | `true` | Hands whirl during a temporal storm. |
 | `chimeSound`, `chimeRange`, `chimeVolume`, `chimeIntervalMs` | —, 300, 1, 1500 | The hour strike. |
 | `melodySound`, `newYearRange`, `warningRange` | chime, 600, 300 | New-year melody and storm warning. |
+| `newYearNoteIntervalMs`, `warningNoteIntervalMs` | 1800 each | Independent minimum gaps between notes. The server checks every 250 ms. Nonpositive values fall back to 1800 for that signal. |
 | `tickSound`, `tickRange`, `tickVolume`, `tickIntervalMs` | —, 10, 0.35, 1000 | Ticking, played locally to players in range. |
 | `windSound`, `windRange` | —, 16 | Played when a player opens the chime settings. |
 | `langPrefix` | `arcanumlib:` | Domain of the dialog's lang keys. |

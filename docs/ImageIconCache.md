@@ -25,50 +25,19 @@ using ArcanumLib.Gui.Icons;
 using ArcanumLib.Gui.Theme;
 using Cairo;
 
-public override void StartClientSide(ICoreClientAPI capi)
-{
-    ImageIconCache.Init(capi);
-}
-
-// In a GUI element's draw method:
-Context ctx = ...;
-ImageIconCache.TryDrawIcon(
-    ctx: ctx,
-    assetPath: "mydomain:textures/icons/myicon.webp",
-    cx: 50.0,
-    cy: 50.0,
-    radius: 32.0,
-    color: new RGBA(1.0, 1.0, 1.0, 1.0),
-    fit: IconFit.Circle,
-    tint: false);
+static bool DrawBadge(Context ctx)
+    => ImageIconCache.TryDrawIcon(
+        ctx: ctx,
+        assetPath: "mydomain:textures/icons/myicon.webp",
+        cx: 50.0,
+        cy: 50.0,
+        radius: 32.0,
+        color: new RGBA(1.0, 1.0, 1.0, 1.0),
+        fit: IconFit.Circle,
+        tint: false);
 ```
 
 ## API overview
-
-Call `Init` once during client startup:
-
-```csharp
-public override void StartClientSide(ICoreClientAPI capi)
-{
-    ImageIconCache.Init(capi);
-}
-```
-
-Draw an icon with `TryDrawIcon`:
-
-```csharp
-Context ctx = ...; // Cairo context from a GUI element
-
-bool drawn = ImageIconCache.TryDrawIcon(
-    ctx: ctx,
-    assetPath: "mydomain:textures/icons/myicon.webp",
-    cx: 50.0,
-    cy: 50.0,
-    radius: 32.0,
-    color: new RGBA(1.0, 1.0, 1.0, 1.0),
-    fit: IconFit.Circle,
-    tint: false);
-```
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -81,19 +50,13 @@ bool drawn = ImageIconCache.TryDrawIcon(
 | `fit` | `IconFit` | `None`, `Circle`, `Hexagon` or `Diamond` clipping shape. |
 | `tint` | `bool` | If `true`, the image is masked with the given color. If `false`, the image is painted directly and alpha is applied. |
 
-`TryDrawIcon` returns `true` if the icon was loaded and drawn. If the asset cannot be loaded, the failure is logged and `false` is returned. Missing assets are not retried for 60 seconds.
+`TryDrawIcon` returns false when an asset is unavailable. Use `ImageIconCache.Preload(path)` to load a known asset before drawing. Use `ImageIconCache.Evict(path)` to release one image or allow an immediate retry after an asset reload.
 
-Preload an asset to avoid first-render stalls:
+## Missing assets
 
-```csharp
-ImageIconCache.Preload("mydomain:textures/icons/myicon.webp");
-```
+ArcanumLib initializes the shared cache at client startup and disposes it on world unload. Use it on the render thread. Disposing this cache from a dialog would affect other mods too.
 
-Release cached surfaces when the client world is unloaded:
-
-```csharp
-ImageIconCache.Dispose();
-```
+By default, the cache remembers up to 1024 missing paths and waits 60 seconds before retrying. The oldest misses leave first. This limit applies only to misses. A client host that controls the shared policy can call `ImageIconCache.Init(capi, missingRetryMs: 15000, maxMissing: 256)`. Zero delay disables suppression. Capacity must be positive. Calling `Init(capi)` again for the same client preserves that policy.
 
 ### `IconFit`
 
@@ -106,8 +69,3 @@ public enum IconFit
     Diamond  // clip to a diamond (square rotated 45 degrees)
 }
 ```
-
-## Notes
-
-- `ImageIconCache` uses `SkiaSharp.SKCodec` directly, so you can ship `.png`, `.jpg`, `.webp` and the other listed formats directly in your mod's asset tree and draw them through the same API. No manual conversion or texture atlas changes are needed.
-- Call `Init` once during client startup and `Dispose` when the client world is unloaded.

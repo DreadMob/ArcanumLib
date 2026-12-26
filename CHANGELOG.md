@@ -10,6 +10,9 @@ First stable package for Vintage Story 1.22.x from 1.22.1. Install the same ZIP 
 
 ### Changes since 1.0.0-rc.19
 
+- Both hologram renderers check visibility immediately. Area scans, texture generation, raycasts and grid terrain work have per-view budgets.
+- Debug messages and missing icons have configurable retry windows and bounded histories. Logger flush and file disposal now synchronize with writes. Evicting a missing icon allows an immediate retry.
+- Machine refusals respect the cooldown even at world time zero. Clocks accept separate New Year and storm warning intervals.
 - Clock block entities can override `CreateSettingsDialog`. Implement `IClockSettingsDialog` to receive the server schedule. The save packet stays compatible.
 - Fitted slots follow the game palette. `GuiElementSlotWell.PaintNative` draws a passive slot background with the game's own renderer.
 - Shared services survive shutdown of one of their scopes. The surviving side recovers its API, world cleanups register once, and only the client removes its rendering patches.
