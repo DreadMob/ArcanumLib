@@ -41,14 +41,10 @@ public class BlockEntityClock : BlockEntity
         1.0f, 1.125f, 1.25f, 1.5f, 1.25f, 1.125f, 1.0f, 2.0f
     };
 
-    private const int NewYearNoteIntervalMs = 1800;
-
     private static readonly float[] WarningPitches = new[]
     {
         0.60f, 0.55f, 0.50f, 0.45f, 0.50f, 0.55f, 0.60f, 0.55f, 0.50f, 0.45f
     };
-
-    private const int WarningNoteIntervalMs = 1800;
 
     public ClockConfig Config { get; private set; } = new();
 
@@ -214,7 +210,7 @@ public class BlockEntityClock : BlockEntity
         {
             if (!PlayAt(MelodySound, NewYearPitches[newYearNoteIndex], Config.NewYearRange, Config.ChimeVolume)) newYearNoteIndex = NewYearPitches.Length;
             else newYearNoteIndex++;
-            nextNewYearNoteAtMs = Api.World.ElapsedMilliseconds + NewYearNoteIntervalMs;
+            nextNewYearNoteAtMs = Api.World.ElapsedMilliseconds + Config.NewYearNoteIntervalMs;
         }
 
         bool stormActive = temporalStability?.StormData?.nowStormActive == true;
@@ -229,7 +225,7 @@ public class BlockEntityClock : BlockEntity
         {
             if (!PlayAt(MelodySound, WarningPitches[warningNoteIndex], Config.WarningRange, Config.ChimeVolume)) warningNoteIndex = WarningPitches.Length;
             else warningNoteIndex++;
-            nextWarningNoteAtMs = Api.World.ElapsedMilliseconds + WarningNoteIntervalMs;
+            nextWarningNoteAtMs = Api.World.ElapsedMilliseconds + Config.WarningNoteIntervalMs;
         }
     }
 

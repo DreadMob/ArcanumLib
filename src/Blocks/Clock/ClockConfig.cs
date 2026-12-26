@@ -42,6 +42,11 @@ public class ClockConfig
     [JsonProperty] public string? MelodySound;
     [JsonProperty] public float NewYearRange = 600f;
     [JsonProperty] public float WarningRange = 300f;
+    private const int DefaultNoteIntervalMs = 1800;
+    /// <summary>Minimum gap between New Year notes, checked on server ticks.</summary>
+    [JsonProperty] public int NewYearNoteIntervalMs = DefaultNoteIntervalMs;
+    /// <summary>Minimum gap between temporal storm warning notes, checked on server ticks.</summary>
+    [JsonProperty] public int WarningNoteIntervalMs = DefaultNoteIntervalMs;
 
     /// <summary>Client-side ticking, played locally only to players within <see cref="TickRange"/>.</summary>
     [JsonProperty] public string? TickSound;
@@ -67,6 +72,8 @@ public class ClockConfig
         cfg.Dials ??= System.Array.Empty<ClockDial>();
         cfg.Parts ??= System.Array.Empty<ClockPart>();
         if (cfg.HandPivot is not { Length: 3 }) cfg.HandPivot = new float[] { 8, 8, 8 };
+        if (cfg.NewYearNoteIntervalMs <= 0) cfg.NewYearNoteIntervalMs = DefaultNoteIntervalMs;
+        if (cfg.WarningNoteIntervalMs <= 0) cfg.WarningNoteIntervalMs = DefaultNoteIntervalMs;
         return cfg;
     }
 

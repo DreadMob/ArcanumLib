@@ -141,4 +141,17 @@ public class ClockTests
             for (int i = 0; i < 3; i++) Assert.Equal(a[i], b[i], 3);
         }
     }
+
+    [Theory]
+    [InlineData(600, 2100, 600, 2100)]
+    [InlineData(0, 750, 1800, 750)]
+    [InlineData(950, -1, 950, 1800)]
+    public void NoteIntervalsAreIndependent(int year, int warning, int expectedYear, int expectedWarning)
+    {
+        var attributes = JObject.FromObject(new { clock = new { newYearNoteIntervalMs = year, warningNoteIntervalMs = warning } });
+        var cfg = ClockConfig.From(new Block { Attributes = new JsonObject(attributes) });
+        Assert.Equal(expectedYear, cfg.NewYearNoteIntervalMs);
+        Assert.Equal(expectedWarning, cfg.WarningNoteIntervalMs);
+        Assert.Equal(1800, ClockConfig.From(null).WarningNoteIntervalMs);
+    }
 }
