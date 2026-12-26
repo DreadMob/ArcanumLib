@@ -31,8 +31,8 @@ public sealed class ChunkTerrainSource : IDisposable
     /// <summary>Thumbnail edge in pixels (one pixel per block column).</summary>
     public const int Size = 32;
 
-    private const int MaxCached = 6000;
-    private const long RetryMissingMs = 4000;
+    private readonly int maxCached;
+    private readonly long retryMissingMs;
 
     // Vanilla ChunkMapLayer colour table (hexColorsByCode / defaultMapColorCodes).
     private static readonly (string code, uint rgb)[] Palette =
@@ -57,7 +57,8 @@ public sealed class ChunkTerrainSource : IDisposable
     private readonly Dictionary<long, LinkedListNode<long>> lruNodes = new();
     private readonly Dictionary<long, long> missingSince = new();
     private readonly HashSet<long> fresh = new();          // rendered from a live chunk this session
-    private readonly List<long> pendingDb = new();
+    private readonly Queue<(long Key, long Time)> misses = new();
+    private readonly Queue<long> pendingDb = new();
     private readonly List<long> pendingGen = new();
     private readonly HashSet<long> pendingSet = new();
 
@@ -72,7 +73,34 @@ public sealed class ChunkTerrainSource : IDisposable
     public int Version { get; private set; }
 
     /// <summary>Creates a source bound to the client world.</summary>
-    public ChunkTerrainSource(ICoreClientAPI capi) { this.capi = capi; }
+    public ChunkTerrainSource(ICoreClientAPI capi) : this(capi, 6000, 4000) { }
+
+    /// <summary>Creates a source with per-view memory and retry budgets.</summary>
+    /// <param name="capi">API of the client displaying the map.</param>
+    /// <param name="maxCached">Maximum thumbnails and maximum remembered misses, each bounded independently.</param>
+    /// <param name="retryMissingMs">Delay before retrying an unexplored chunk. Zero disables miss caching.</param>
+    public ChunkTerrainSource(ICoreClientAPI capi, int maxCached, long retryMissingMs)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCached);
+        ArgumentOutOfRangeException.ThrowIfNegative(retryMissingMs);
+        this.capi = capi ?? throw new ArgumentNullException(nameof(capi));
+        this.maxCached = maxCached;
+        this.retryMissingMs = retryMissingMs;
+    }
+
+    private void RememberMissing(long key)
+    {
+        if (retryMissingMs == 0) return;
+        long now = capi.ElapsedMilliseconds;
+        if (misses.Count >= maxCached)
+        {
+            var oldest = misses.Dequeue();
+            if (missingSince.TryGetValue(oldest.Key, out var t) && t == oldest.Time)
+                missingSince.Remove(oldest.Key);
+        }
+        missingSince[key] = now;
+        misses.Enqueue((key, now));
+    }
 
     /// <summary>Chunk key used by <see cref="Get"/> and grid selections.</summary>
     public static long Key(int cx, int cz) => ((long)cx << 32) | (uint)cz;
@@ -94,37 +122,42 @@ public sealed class ChunkTerrainSource : IDisposable
         if (pendingSet.Contains(k)) return;
         bool have = pixels.ContainsKey(k);
         if (have && (fresh.Contains(k) || !IsLoaded(cx, cz))) return;
-        if (!have && missingSince.TryGetValue(k, out long t) && capi.ElapsedMilliseconds - t < RetryMissingMs) return;
+        if (!have && missingSince.TryGetValue(k, out long t) && capi.ElapsedMilliseconds - t < retryMissingMs) return;
         pendingSet.Add(k);
-        if (!have) pendingDb.Add(k);
+        if (!have) pendingDb.Enqueue(k);
         else pendingGen.Add(k);   // cached from DB, but live data is available — refresh
     }
 
     /// <summary>Forget the live render of a chunk (e.g. after blocks changed) so the next request re-renders it.</summary>
-    public void Invalidate(int cx, int cz) => fresh.Remove(Key(cx, cz));
+    public void Invalidate(int cx, int cz)
+    {
+        long key = Key(cx, cz);
+        fresh.Remove(key);
+        missingSince.Remove(key);
+    }
 
     /// <summary>
     /// Resolve queued requests: all DB lookups, then up to <paramref name="maxRenders"/>
     /// live-chunk renders. Returns true when anything changed.
     /// </summary>
-    public bool Process(int maxRenders = 24)
+    public bool Process(int maxRenders = 24) => Process(maxRenders, int.MaxValue);
+
+    /// <summary>Limit live renders and database reads separately. Remaining work stays queued for the next tick.</summary>
+    public bool Process(int maxRenders, int maxLookups)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxLookups);
         int before = Version;
-        if (pendingDb.Count > 0)
+        while (maxLookups-- > 0 && pendingDb.TryDequeue(out long key))
         {
-            foreach (long k in pendingDb)
+            int cx = (int)(key >> 32), cz = (int)key;
+            var px = ReadDb(cx, cz);
+            if (px != null) Store(key, px);
+            if (IsLoaded(cx, cz)) pendingGen.Add(key);
+            else
             {
-                int cx = (int)(k >> 32), cz = (int)k;
-                var px = ReadDb(cx, cz);
-                if (px != null) Store(k, px);
-                if (IsLoaded(cx, cz)) pendingGen.Add(k);
-                else
-                {
-                    pendingSet.Remove(k);
-                    if (px == null) missingSince[k] = capi.ElapsedMilliseconds;
-                }
+                pendingSet.Remove(key);
+                if (px == null) RememberMissing(key);
             }
-            pendingDb.Clear();
         }
 
         int done = 0;
@@ -136,7 +169,7 @@ public sealed class ChunkTerrainSource : IDisposable
             int cx = (int)(k >> 32), cz = (int)k;
             var px = Render(cx, cz);
             done++;
-            if (px == null) { if (!pixels.ContainsKey(k)) missingSince[k] = capi.ElapsedMilliseconds; continue; }
+            if (px == null) { if (!pixels.ContainsKey(k)) RememberMissing(k); continue; }
             Store(k, px);
             fresh.Add(k);
         }
@@ -149,7 +182,7 @@ public sealed class ChunkTerrainSource : IDisposable
         missingSince.Remove(k);
         if (lruNodes.TryGetValue(k, out var node)) lru.Remove(node);
         lruNodes[k] = lru.AddLast(k);
-        while (lru.Count > MaxCached)
+        while (lru.Count > maxCached)
         {
             long old = lru.First!.Value;
             lru.RemoveFirst();
@@ -336,5 +369,7 @@ public sealed class ChunkTerrainSource : IDisposable
     {
         DisposeDb();
         pixels.Clear(); lru.Clear(); lruNodes.Clear(); fresh.Clear();
+        pendingDb.Clear(); pendingGen.Clear(); pendingSet.Clear();
+        misses.Clear(); missingSince.Clear();
     }
 }

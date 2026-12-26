@@ -52,6 +52,7 @@
       <HintPath>$(VINTAGE_STORY)\Lib\protobuf-net.dll</HintPath>
       <Private>true</Private>
     </Reference>
+    <Reference Include="Microsoft.Data.Sqlite" HintPath="$(VINTAGE_STORY)/Lib/Microsoft.Data.Sqlite.dll" />
     <Reference Include="SkiaSharp">
       <HintPath>$(VINTAGE_STORY)\Lib\SkiaSharp.dll</HintPath>
       <Private>true</Private>
