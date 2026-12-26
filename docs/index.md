@@ -8,7 +8,9 @@ permalink: /
 
 # ArcanumLib
 
-A shared client/server utility library for [Vintage Story](https://www.vintagestory.at/) mods.
+**1.0.0** · [Vintage Story](https://www.vintagestory.at/) 1.22.x from 1.22.1 · .NET 10
+
+[Install and build your first mod]({{ site.baseurl }}{% link GettingStarted.md %}) · [Configuration]({{ site.baseurl }}{% link ModConfig.md %}) · [Lifecycle]({{ site.baseurl }}{% link ArcanumLibModSystem.md %})
 
 ## Why use it?
 
@@ -24,7 +26,7 @@ The library is split into clear areas. Each page answers three questions: **what
 
 | Page | Purpose |
 |------|---------|
-| [Getting Started]({{ site.baseurl }}{% link GettingStarted.md %}) | Copy-paste examples for a first dependent mod. |
+| [Getting Started]({{ site.baseurl }}{% link GettingStarted.md %}) | Installation, sample project, migration and troubleshooting. |
 | [ArcanumServices]({{ site.baseurl }}{% link ArcanumServices.md %}) | Scoped service registry (client, server, global) owned by the world's runtime. |
 | [ArcanumLibModSystem]({{ site.baseurl }}{% link ArcanumLibModSystem.md %}) | What the library's own ModSystems register and when; runtime sharing in singleplayer. |
 
@@ -59,7 +61,7 @@ Shared block, vehicle and player-data features driven from JSON.
 | [Vehicles & mounts]({{ site.baseurl }}{% link Vehicles.md %}) | `EntityBehaviorDrivable` (drive an entity from its seat) `RiderPoses`, `WheelClip` (speed-driven client clips), `SeatExit` (stand up beside a seat). |
 | [Machine claims]({{ site.baseurl }}{% link MachineClaims.md %}) | `MachineClaims.MayWork`: quiet land-claim test for machines in tick paths, throttled message to the driver. |
 | [Player animations]({{ site.baseurl }}{% link PlayerAnimations.md %}) | Custom player animations from `config/playeranimations/`, synced to every client. |
-| [Account transfer]({{ site.baseurl }}{% link PlayerTransfer.md %}) | `/arcanum transfer`: move a player's progress to another account through registered participants. |
+| [Account transfer]({{ site.baseurl }}{% link PlayerTransfer.md %}) | `/arcanum transfer`: move progress between accounts, or use /arcanum passport to transfer between worlds. |
 | [Contract boards]({{ site.baseurl }}{% link ContractBoards.md %}) | `ContractBoard`: player and server contracts with escrow, goals and reward sources as extensions, board block and windows, `/arcanum boards`. |
 | [Player trackers]({{ site.baseurl }}{% link PlayerTrackers.md %}) | Online player cache, zone, proximity and land-claim trackers. |
 
@@ -176,34 +178,3 @@ Helpers that remove boilerplate for common Vintage Story patterns.
 | [BlockEntityPackets]({{ site.baseurl }}{% link BlockEntityPackets.md %}) | Typed block-entity packets with the access gate, slot guard and safe decoding built in. |
 | [ServerBroadcaster]({{ site.baseurl }}{% link ServerBroadcaster.md %}) | Broadcast packets to all online players with predicate, radius, and exclusion filters. |
 | [Packet security]({{ site.baseurl }}{% link PacketSecurity.md %}) | Server-side range/claim gate and slot-index validation for block-entity packets. |
-
----
-
-## Quick start
-
-Add `ArcanumLib.csproj` as a project reference, set `VINTAGE_STORY`, and add `arcanumlib` to `modinfo.json`:
-
-```json
-{
-  "type": "mod",
-  "modid": "mymod",
-  "name": "MyMod",
-  "dependson": [ { "modid": "arcanumlib" } ]
-}
-```
-
-Two common examples:
-
-```csharp
-using ArcanumLib.Items;
-
-float charge = ItemCharge.GetChargeValue(stack);
-```
-
-```csharp
-using ArcanumLib.Persistence;
-
-var store = ModDataStore.GetOrCreate<MySaveData>(sapi, "mymod", "state", 1);
-store.Data.Counter++;
-store.Save();
-```

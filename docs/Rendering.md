@@ -55,3 +55,7 @@ public override bool OnTesselation(ITerrainMeshPool mesher, ITesselatorAPI tess)
 `BlockAtlasItemSource` is the texture source itself (the item's texture by code, then `all`, then the shape's texture, then the code as a path — the vanilla `BlockEntityDisplay` lookup); `BlockAtlasItemSource.Mesh(capi, item)` is an uncached mesh, for an `IContainedMeshSource.GenMesh` of your own.
 
 Main thread only: inserting a texture into the atlas off-thread fails. Build the meshes when the stack changes, never inside `OnTesselation`.
+
+## Placement and mining previews
+
+For a vanilla multiblock, resolve `capi.ModLoader.GetModSystem<BlockPlacementPreviewSystem>()` during client startup and call `RegisterMultiblockDomain` with your asset domain. For custom placement, pass an `IBlockPlacementPreviewProvider` to `RegisterProvider`. Return a `BlockPlacementPreviewPlan` or null from `PlanPreview`. Implement `IMiningAreaPreview.GetMiningPreviewBlocks` on a mining tool to supply the target first, then additional affected cells and the two colors. Return false for single-block mode. These visual hints do not grant permission to edit the world.

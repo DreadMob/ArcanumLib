@@ -2,14 +2,23 @@
 
     <PropertyGroup>
         <TargetFramework>net10.0</TargetFramework>
-		<GenerateDependencyFile>false</GenerateDependencyFile>
+        <GenerateDependencyFile>false</GenerateDependencyFile>
+        <Version>1.0.0</Version>
+        <Authors>DreadMob;Flajakay</Authors>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <IsPackable>false</IsPackable>
+        <Deterministic>true</Deterministic>
+        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+        <EnableSourceLink>false</EnableSourceLink>
+        <EmbedUntrackedSources>false</EmbedUntrackedSources>
+        <PathMap>$(MSBuildProjectDirectory)=/_/ArcanumLib</PathMap>
         <AssemblyName>ArcanumLib</AssemblyName>
         <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
         <OutputPath>bin\$(Configuration)\Mods\mod</OutputPath>
-        <ModReleaseDir>$(MSBuildThisFileDirectory)..\Releases</ModReleaseDir>
+        <ModReleaseDir>$(MSBuildThisFileDirectory)artifacts</ModReleaseDir>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
-        <DefaultItemExcludes>$(DefaultItemExcludes);tests\**;.doctool\**</DefaultItemExcludes>
+        <DefaultItemExcludes>$(DefaultItemExcludes);tests\**;.doctool\**;artifacts/**</DefaultItemExcludes>
     </PropertyGroup>
 
     <ItemGroup>
@@ -60,22 +69,21 @@
             <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
-        <Content Include="modicon.png">
+        <Content Include="modicon.png;LICENSE;LICENSE.NLayer">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </Content>
     </ItemGroup>
 
-    <Target Name="CopyModInfo" AfterTargets="Build">
-        <Copy SourceFiles="$(ProjectDir)resources\modinfo.json" DestinationFiles="$(OutputPath)modinfo.json" />
+    <Target Name="CheckGamePath" BeforeTargets="ResolveAssemblyReferences">
+        <Error Condition="!Exists('$(VINTAGE_STORY)/VintagestoryAPI.dll') or !Exists('$(VINTAGE_STORY)/Mods/VSSurvivalMod.dll')"
+               Text="Set VINTAGE_STORY to the extracted Vintage Story 1.22.1+ game/server directory (containing VintagestoryAPI.dll, Mods and Lib)." />
     </Target>
 
     <Target Name="CreateModZip" AfterTargets="Build" Condition="'$(CreateReleasePackages)' == 'true'">
         <PropertyGroup>
-            <ZipOutputPath>$(ModReleaseDir)\ArcanumLib.zip</ZipOutputPath>
+            <PythonExe Condition="'$(PythonExe)' == '' and '$(OS)' == 'Windows_NT'">python</PythonExe>
+            <PythonExe Condition="'$(PythonExe)' == ''">python3</PythonExe>
         </PropertyGroup>
-        <MakeDir Directories="$(ModReleaseDir)" />
-        <Delete Files="$(ZipOutputPath)" Condition="Exists('$(ZipOutputPath)')" />
-        <ZipDirectory SourceDirectory="$(OutputPath)" DestinationFile="$(ZipOutputPath)" />
+        <Exec Command="&quot;$(PythonExe)&quot; build/package.py &quot;$(TargetPath)&quot; &quot;$(Version)&quot; &quot;$(ModReleaseDir)&quot;" />
     </Target>
-
 </Project>

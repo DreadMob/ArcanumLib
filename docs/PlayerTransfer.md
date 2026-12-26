@@ -17,7 +17,7 @@ nav_order: 43
 3. Progress kept on the player **entities** (watched attributes, `WorldData` mod data) is parked in a pending store: it is lifted off the source when it next joins and merged into the target when that one joins.
 4. After-transfer steps run for data outside the world (a website database).
 
-The source ends up with nothing.
+Only data covered by registered participants or keys moves. Review the report for failed or deferred steps.
 
 ## Registering your data
 
@@ -69,6 +69,10 @@ ModData/alegacy-transfer/<exportId>/<uid>.json      the passport: sections with 
 ModData/alegacy-transfer/live/<world>/<uid>.json    refreshed at logout and world save (fallback copy)
 ModConfig/alegacy-transfer-policy.json              mode per category + per-player overrides
 ```
+
+The data folder is resolved by the server's `GetOrCreateDataPath("alegacy-transfer")`. Use the export report for the actual path. Treat passports as private player data. Import trusted exports only and take a backup first. A checksum detects accidental changes but cannot authenticate the author.
+
+Set `"WriteLiveCopies": false` in the existing policy object to stop writing automatic character snapshots. It defaults to true. Existing copies remain available as fallbacks and explicit exports still work. A policy read error or unknown mode keeps the previous policy, suspends live writes and blocks imports including pending join work. Correct the file and run `/arcanum passport policy`. A failed ledger load also blocks imports until restored. Always review a dry run before using `confirm`.
 
 | Command (controlserver) | What it does |
 |---|---|
