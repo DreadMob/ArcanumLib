@@ -1,3 +1,4 @@
+using ArcanumLib.Common;
 using System;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
@@ -10,7 +11,12 @@ namespace ArcanumLib.Hologram;
 /// </summary>
 public class SingleHologramRenderer : IRenderer, IDisposable
 {
-    private const int OcclusionCheckIntervalMs = 1000;
+    /// <summary>Milliseconds between line-of-sight checks for each visible source.</summary>
+    public int OcclusionCheckIntervalMs
+    {
+        get;
+        set { ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value); field = value; }
+    } = 1000;
 
     private readonly ICoreClientAPI _capi;
     private readonly IHologramTextSource _source;
@@ -19,7 +25,7 @@ public class SingleHologramRenderer : IRenderer, IDisposable
     private readonly Vec3d _worldPos = new();
     private readonly Vec3d _eyePos = new();
     private HologramTexture? _texture;
-    private long _lastOcclusionCheckMs = long.MinValue;
+    private WorldTimer _occlusionTimer;
     private bool _isOccluded;
 
     /// <summary>Render priority within the Ortho stage.</summary>
@@ -89,11 +95,10 @@ public class SingleHologramRenderer : IRenderer, IDisposable
         if (!_source.IsHologramVisibleThroughWalls())
         {
             long nowMs = _capi.InWorldEllapsedMilliseconds;
-            if (nowMs - _lastOcclusionCheckMs >= OcclusionCheckIntervalMs)
+            if (_occlusionTimer.TryStart(nowMs, OcclusionCheckIntervalMs))
             {
                 _eyePos.Set(plrPos.X, plrPos.Y + playerEntity.LocalEyePos.Y, plrPos.Z);
                 _isOccluded = HologramRenderUtils.IsOccluded(_capi, _eyePos, _worldPos, pos);
-                _lastOcclusionCheckMs = nowMs;
             }
             if (_isOccluded) return;
         }
@@ -124,7 +129,7 @@ public class SingleHologramRenderer : IRenderer, IDisposable
     {
         _texture?.Dispose();
         _texture = null;
-        _lastOcclusionCheckMs = long.MinValue;
+        _occlusionTimer = default;
     }
 
     /// <summary>Immediately invalidates the cached texture.</summary>

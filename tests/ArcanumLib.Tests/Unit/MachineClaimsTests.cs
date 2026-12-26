@@ -72,4 +72,15 @@ public class MachineClaimsTests
         Assert.True(MachineClaims.TimeToTell(b, 1500));
         Assert.True(MachineClaims.TimeToTell(a, 1000 + MachineClaims.TellEveryMs));
     }
+
+    [Fact]
+    public void RefusalAtZeroCountsAndTimeCanRestart()
+    {
+        var machine = new object();
+        Assert.True(MachineClaims.TimeToTell(machine, 0));
+        Assert.False(MachineClaims.TimeToTell(machine, 0));
+        Assert.True(MachineClaims.TimeToTell(machine, 4000));
+        Assert.True(MachineClaims.TimeToTell(machine, 10));
+        Assert.False(MachineClaims.TimeToTell(machine, 11));
+    }
 }

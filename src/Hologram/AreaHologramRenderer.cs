@@ -1,3 +1,4 @@
+using ArcanumLib.Common;
 using System;
 using System.Collections.Generic;
 using ArcanumLib.Gui.Theme;
@@ -13,10 +14,33 @@ namespace ArcanumLib.Hologram;
 /// </summary>
 public class AreaHologramRenderer : IRenderer, IDisposable
 {
-    private const int CacheRefreshIntervalMs = 2000;
-    private const int CacheRefreshMoveThresholdBlocks = 12;
-    private const int OcclusionCheckIntervalMs = 1000;
-    private const int MaxTextureRegensPerFrame = 1;
+    /// <summary>Milliseconds between line-of-sight checks for each visible source.</summary>
+    public int OcclusionCheckIntervalMs
+    {
+        get;
+        set { ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value); field = value; }
+    } = 1000;
+
+    /// <summary>Milliseconds between nearby chunk scans while stationary.</summary>
+    public int CacheRefreshIntervalMs
+    {
+        get;
+        set { ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value); field = value; }
+    } = 2000;
+
+    /// <summary>Moving this many blocks on any axis triggers an earlier scan.</summary>
+    public int CacheRefreshMoveThresholdBlocks
+    {
+        get;
+        set { ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value); field = value; }
+    } = 12;
+
+    /// <summary>Maximum text textures generated per frame.</summary>
+    public int MaxTextureRegensPerFrame
+    {
+        get;
+        set { ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value); field = value; }
+    } = 1;
 
     private readonly ICoreClientAPI _capi;
     private readonly System.Func<BlockEntity, IHologramTextSource?> _sourceFactory;
@@ -30,11 +54,10 @@ public class AreaHologramRenderer : IRenderer, IDisposable
     private readonly Vec3d _worldPos = new();
     private readonly Vec3d _eyePos = new();
 
-    private long _lastCacheRefreshMs;
+    private WorldTimer _scanTimer;
     private int _lastCacheRefreshPx;
     private int _lastCacheRefreshPy;
     private int _lastCacheRefreshPz;
-    private int _textureRegenBudget;
 
     /// <summary>Render priority within the Ortho stage.</summary>
     public double RenderOrder => 1.0;
@@ -83,7 +106,7 @@ public class AreaHologramRenderer : IRenderer, IDisposable
 
         long nowMs = _capi.InWorldEllapsedMilliseconds;
         RefreshCacheIfNeeded(px, py, pz, nowMs);
-        _textureRegenBudget = MaxTextureRegensPerFrame;
+        int remaining = MaxTextureRegensPerFrame;
 
         if (_cache.Count == 0) return;
 
@@ -125,10 +148,9 @@ public class AreaHologramRenderer : IRenderer, IDisposable
 
             if (!entry.Source.IsHologramVisibleThroughWalls())
             {
-                if (nowMs - entry.LastOcclusionCheckMs >= OcclusionCheckIntervalMs)
+                if (entry.OcclusionTimer.TryStart(nowMs, OcclusionCheckIntervalMs))
                 {
                     entry.IsOccluded = HologramRenderUtils.IsOccluded(_capi, _eyePos, _worldPos, pos);
-                    entry.LastOcclusionCheckMs = nowMs;
                 }
 
                 if (entry.IsOccluded) continue;
@@ -137,12 +159,12 @@ public class AreaHologramRenderer : IRenderer, IDisposable
             long version = entry.Source.GetHologramVersion();
             if (entry.Texture == null || entry.Texture.Version != version || !entry.Texture.IsValid)
             {
-                if (_textureRegenBudget <= 0) continue;
-                _textureRegenBudget--;
+                if (remaining <= 0) continue;
 
                 string? text = entry.Source.GetHologramText();
                 if (string.IsNullOrWhiteSpace(text)) continue;
 
+                remaining--;
                 var options = GetOptionsForSource(entry.Source);
                 entry.Texture = HologramTextureGenerator.Generate(_capi, text, options, version, entry.Texture);
             }
@@ -163,18 +185,17 @@ public class AreaHologramRenderer : IRenderer, IDisposable
 
     private void RefreshCacheIfNeeded(int px, int py, int pz, long nowMs)
     {
-        bool timeExpired = nowMs - _lastCacheRefreshMs >= CacheRefreshIntervalMs;
         bool movedFarEnough =
             Math.Abs(px - _lastCacheRefreshPx) >= CacheRefreshMoveThresholdBlocks
             || Math.Abs(py - _lastCacheRefreshPy) >= CacheRefreshMoveThresholdBlocks
             || Math.Abs(pz - _lastCacheRefreshPz) >= CacheRefreshMoveThresholdBlocks;
 
-        if (!timeExpired && !movedFarEnough) return;
+        if (!_scanTimer.TryStart(nowMs, movedFarEnough ? 0 : CacheRefreshIntervalMs)) return;
 
-        RefreshCache(px, py, pz, nowMs);
+        RefreshCache(px, py, pz);
     }
 
-    private void RefreshCache(int px, int py, int pz, long nowMs)
+    private void RefreshCache(int px, int py, int pz)
     {
         if (_capi == null) return;
         var blockAccessor = _capi.World.BlockAccessor;
@@ -237,9 +258,7 @@ public class AreaHologramRenderer : IRenderer, IDisposable
                         // Defer texture creation to OnRenderFrame so MaxTextureRegensPerFrame bounds frame time.
                         _nextCache[bePos] = new AreaHologramCache
                         {
-                            Source = source,
-                            Texture = null,
-                            LastOcclusionCheckMs = long.MinValue
+                            Source = source
                         };
                     }
                 }
@@ -257,7 +276,6 @@ public class AreaHologramRenderer : IRenderer, IDisposable
             _cache[kvp.Key] = kvp.Value;
         _nextCache.Clear();
 
-        _lastCacheRefreshMs = nowMs;
         _lastCacheRefreshPx = px;
         _lastCacheRefreshPy = py;
         _lastCacheRefreshPz = pz;
@@ -295,6 +313,6 @@ public class AreaHologramRenderer : IRenderer, IDisposable
         public IHologramTextSource Source = null!;
         public HologramTexture? Texture;
         public bool IsOccluded;
-        public long LastOcclusionCheckMs = long.MinValue;
+        public WorldTimer OcclusionTimer;
     }
 }
