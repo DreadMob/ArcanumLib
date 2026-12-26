@@ -58,6 +58,33 @@ public class PassportAtlasTests : AtlasScenarioBase
         }
     }
 
+    [AtlasScenario]
+    public async Task InvalidPolicyBlocksImportsUntilRepaired()
+    {
+        var system = Sapi.ModLoader.GetModSystem<PassportModSystem>();
+        var original = system.Policy;
+        try
+        {
+            var broken = new PassportPolicy();
+            broken.Categories["titles"] = "skp";
+            Sapi.StoreModConfig(broken, PassportPolicy.FileName);
+            var result = await Run("/arcanum passport policy");
+            Assert.Equal(EnumCommandStatus.Error, result.Status);
+            Assert.Contains("skp", result.StatusMessage);
+            Assert.Same(original, system.Policy);
+            Assert.Contains("skp", Assert.Single(system.Import("example", null, true).Errors));
+            Assert.Equal("skp", Sapi.LoadModConfig<PassportPolicy>(PassportPolicy.FileName).Categories["titles"]);
+            Sapi.StoreModConfig(new PassportPolicy { WriteLiveCopies = false }, PassportPolicy.FileName);
+            Assert.False(system.ReloadPolicy().WriteLiveCopies);
+            Assert.Null(system.PolicyError);
+        }
+        finally
+        {
+            Sapi.StoreModConfig(original, PassportPolicy.FileName);
+            system.ReloadPolicy();
+        }
+    }
+
     private static void RegisterTestData()
     {
         PlayerDataTransfer.RegisterEntityAttributePrefix("ptest:");

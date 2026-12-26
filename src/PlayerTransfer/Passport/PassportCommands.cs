@@ -77,7 +77,9 @@ namespace ArcanumLib.PlayerTransfer.Passport
                     case "policy":
                     {
                         var policy = system.ReloadPolicy();
+                        if (system.PolicyError != null) return TextCommandResult.Error(system.PolicyError);
                         var lines = policy.Categories.OrderBy(kv => kv.Key).Select(kv => $"  {kv.Key}: {kv.Value}").ToList();
+                        lines.Add($"  WriteLiveCopies = {policy.WriteLiveCopies}");
                         lines.AddRange(policy.Players.Select(p => $"  player {p.Key}: " + (p.Value.Enabled ? string.Join(", ", p.Value.Categories.Select(c => $"{c.Key}={c.Value}")) : "left out")));
                         lines.AddRange(policy.Problems().Select(p => "  PROBLEM " + p));
                         return TextCommandResult.Success($"ModConfig/{PassportPolicy.FileName}:\n" + string.Join("\n", lines));

@@ -185,6 +185,36 @@ public class ModConfigTests
         api.DidNotReceive().StoreModConfig(Arg.Any<Vintagestory.API.Datastructures.JsonObject>(), "test.broken.json");
     }
 
+    [Fact]
+    public void CallbackFailure_RollsBackWithoutTreatingValidFileAsBroken()
+    {
+        var api = Substitute.For<ICoreAPI>();
+        var config = new ModConfig<TestConfig>(api, "test.json", onLoaded: c =>
+        {
+            if (c.Value == 5) throw new InvalidOperationException();
+        });
+        Assert.True(config.TryApplyJson("""{"Value":4}"""));
+        var live = config.Current;
+        Assert.False(config.TryApplyJson("""{"Value":5}"""));
+        Assert.Same(live, config.Current);
+        api.LoadModConfig<TestConfig>("test.json").Returns(new TestConfig { Value = 5 });
+        Assert.Equal(ConfigResultKind.CallbackFailed, config.Reload().Kind);
+        Assert.Same(live, config.Current);
+        config.Save();
+        api.DidNotReceive().LoadModConfig("test.json");
+    }
+
+    [Fact]
+    public void FailedDiskLoad_PreservesValueAppliedInMemory()
+    {
+        var api = Substitute.For<ICoreAPI>();
+        var config = new ModConfig<TestConfig>(api, "test.json", c => c.Value > 0);
+        Assert.True(config.TryApplyJson("""{"Value":7}"""));
+        api.LoadModConfig<TestConfig>("test.json").Returns(new TestConfig());
+        Assert.False(config.Load().IsSuccess);
+        Assert.Equal(7, config.Current.Value);
+    }
+
     [Theory]
     [InlineData("test.json", "test.broken.json")]
     [InlineData("mymod/server.json", "mymod/server.broken.json")]

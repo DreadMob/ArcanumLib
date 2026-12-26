@@ -87,6 +87,7 @@ public class PassportPolicyTests
     [InlineData("../etc", false)]
     [InlineData("a/b", false)]
     [InlineData("live", false)]
+    [InlineData("LIVE", false)]
     [InlineData("", false)]
     public void ExportId_RejectsPaths(string id, bool ok) => Assert.Equal(ok, PassportModSystem.IsSafeId(id));
 
