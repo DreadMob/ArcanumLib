@@ -6,7 +6,7 @@ Target the public API in `src/`. Preserve existing signatures, protobuf field nu
 
 Install the .NET 10 SDK from [Microsoft](https://dotnet.microsoft.com/download/dotnet/10.0) matching [global.json](global.json), Python 3.10+ and the [Vintage Story server](https://www.vintagestory.at/). The [workflow](.github/workflows/verify.yml) records exact official archive URLs, checksums and game versions. Extract each into its own directory. Keep the API PDB, original Newtonsoft.Json, native libraries, assets and bundled mods. Use a fresh build directory when switching installations.
 
-On Linux with Bash, unzip, sha256sum and libcairo2, run the following from the repository root with a free loopback port 42420.
+On Linux with Bash, unzip, sha256sum and libcairo2, run the following from the repository root with a free loopback port 42420. To run another standalone smoke test concurrently, set `ARCANUM_SMOKE_PORT` to a different free port for that run.
 
 ```sh
 export VINTAGE_STORY=/absolute/path/to/server

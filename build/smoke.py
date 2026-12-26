@@ -31,6 +31,10 @@ with tempfile.TemporaryDirectory(prefix="arcanum-") as work:
         "WorldType": "superflat", "PlayStyle": "creativebuilding"}}
     cmd = ["dotnet", "VintagestoryServer.dll", "--dataPath", str(data),
            "--ip", "127.0.0.1", "--withconfig", json.dumps(config)]
+    if port := os.getenv("ARCANUM_SMOKE_PORT"):
+        if not (port.isdecimal() and 1 <= int(port) <= 65535):
+            raise ValueError("ARCANUM_SMOKE_PORT must be an integer between 1 and 65535")
+        cmd.extend(["--port", port])
     log = data / "console.log"
     with log.open("wb") as out, subprocess.Popen(cmd, cwd=game, stdin=subprocess.PIPE,
                                                 stdout=out, stderr=subprocess.STDOUT) as server:
