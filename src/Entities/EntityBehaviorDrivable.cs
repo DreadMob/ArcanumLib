@@ -113,6 +113,9 @@ public class EntityBehaviorDrivable : EntityBehavior, IRenderer
     /// </summary>
     public DrivableParams Params => _params;
 
+    /// <summary>Opt in only on mounts where the driver's jump key is free.</summary>
+    public bool BrakeOnJump { get; set; }
+
     /// <summary>
     /// Signed forward speed in blocks per second; negative while reversing.
     /// On non-controlling clients this mirrors the synced watched attribute.
@@ -129,7 +132,7 @@ public class EntityBehaviorDrivable : EntityBehavior, IRenderer
 
     /// <summary>
     /// Raw longitudinal input this tick: +1 forward, -1 backward, 0 when neither,
-    /// both, or no controller is present.
+    /// both, the brake is held, or no controller is present.
     /// </summary>
     public float ThrottleInput => _throttleInput;
 
@@ -209,7 +212,7 @@ public class EntityBehaviorDrivable : EntityBehavior, IRenderer
     }
 
     /// <summary>Cruise control (auto-drive forward): holds forward throttle without holding W.
-    /// Disengages when the driver presses S, turns the engine off, or leaves the seat.</summary>
+    /// Disengages when the driver reverses, brakes, turns the engine off, or leaves the seat.</summary>
     public bool CruiseOn => entity.WatchedAttributes.GetBool(CruiseAttributeKey, false);
 
     /// <summary>Driver-only cruise toggle. Server-side authority.</summary>
@@ -407,7 +410,8 @@ public class EntityBehaviorDrivable : EntityBehavior, IRenderer
         float rawSteer = 0f;
         bool engineOn = EngineOn;
         bool cruise = CruiseOn;
-        if (controlled && controls != null && engineOn)
+        bool brake = BrakeOnJump && controlled && controls?.Jump == true;
+        if (controlled && controls != null && engineOn && !brake)
         {
             bool forward = controls.Forward;
             bool backward = controls.Backward;
@@ -454,7 +458,15 @@ public class EntityBehaviorDrivable : EntityBehavior, IRenderer
         bool wantsMove = _throttleInput != 0f;
 
         // --- Longitudinal speed -------------------------------------------------
-        if (controlled && wantsMove && !waterBlocked)
+        if (brake)
+        {
+            // A service brake works with the engine off. Use the vehicle's nominal braking
+            // rate in both directions and reach zero without ever engaging the other gear.
+            float decel = MathF.Max(1f, _params.MaxSpeed * _params.BrakeK);
+            float remaining = MathF.Max(0f, MathF.Abs(_currentSpeed) - decel * dt);
+            _currentSpeed = remaining == 0f ? 0f : MathF.CopySign(remaining, _currentSpeed);
+        }
+        else if (controlled && wantsMove && !waterBlocked)
         {
             float throttle = _throttleInput < 0f ? _throttleInput * _params.ReverseFactor : _throttleInput;
             float target = throttle * _params.MaxSpeed * _maxSpeedFactor;
