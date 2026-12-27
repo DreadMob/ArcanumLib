@@ -14,23 +14,30 @@ File and console logger with per-category files, structured events, and throttle
 - Mirroring important messages to the in-game console with a configurable prefix.
 - Throttling repetitive debug messages to avoid per-tick log bloat.
 
-## Quick example
+## Give your mod its own logger
+
+Keep this instance for the lifetime of your mod and dispose it on unload. Pass a unique folder name under the game's Logs directory. Choose a small set of stable categories because each file stays open until logging is disabled or the logger is disposed.
 
 ```csharp
-using ArcanumLib.Core;
 using ArcanumLib.Logging;
+using Vintagestory.API.Common;
 
-var logger = ArcanumServices.Get<ICategorizedLogger>();
-logger?.Info("combat", "Player hit target for {0}", damage);
-logger?.Warning("combat", "Target enraged", ex);
-
-// or the static facade:
-CategorizedLogger.Instance?.Info("combat", "Player hit target for {0}", damage);
-CategorizedLogger.Instance?.Warning("combat", "Target enraged", ex);
+static CategorizedLogger CreateLogger(ICoreAPI api)
+    => new(api, new LogConfig
+    {
+        Mode = LogMode.Debug,
+        FlushIntervalMs = 2000,
+        DebugThrottleMs = 750,
+        MaxDebugKeys = 512
+    }, "arcanumexample");
 ```
 
-## Notes
+With the returned instance, call `logger.Info("combat", $"Player hit target for {damage}")` or `logger.Debug("combat", "Waiting for target")`. Use `logger.FlushAll()` before reading the files.
 
-- `CategorizedLogger.Instance` is a facade for the instance registered in `ArcanumServices`. It is `ICategorizedLogger?`.
-- `Dispose` flushes and closes all file writers; call it on world unload.
-- Empty `catch` blocks are not used; all failures are logged.
+| LogConfig property | Default | Behavior |
+|---|---|---|
+| `FlushIntervalMs` | 5000 | Flush when a write arrives after this interval. Zero flushes every write. |
+| `DebugThrottleMs` | 1000 | Log the first debug message per category and text, then suppress repeats during this window. Zero disables throttling. |
+| `MaxDebugKeys` | 4096 | Maximum active windows per instance. The oldest entry leaves first. Must be positive. |
+
+Use `ICategorizedLogger.ApplyConfig` on your instance to apply a new configuration. This resets the debug windows. Disabling file output closes its writers. The static `CategorizedLogger.Init` replaces the shared logger registered in `ArcanumServices`, so use it only if you own that registration.

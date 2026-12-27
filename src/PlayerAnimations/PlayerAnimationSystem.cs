@@ -46,6 +46,7 @@ namespace ArcanumLib.PlayerAnimations
     /// </summary>
     public class PlayerAnimationSystem : ModSystem
     {
+        // Stable wire identifiers used by existing clients, assets and saved player attributes.
         public const string SyncAttribute = "alegacyvsquest:playeranim";
         private const string ChannelName = "alegacyvsquest-playeranim";
 
@@ -73,9 +74,9 @@ namespace ArcanumLib.PlayerAnimations
             {
                 foreach (var def in asset.Value?.animations ?? new List<PlayerAnimationDef>())
                 {
-                    if (def?.meta == null || def.animation == null || string.IsNullOrWhiteSpace(def.meta.Code))
+                    if (def?.meta == null || def.animation == null || string.IsNullOrWhiteSpace(def.meta.Code) || string.IsNullOrWhiteSpace(def.meta.Animation))
                     {
-                        api.Logger.Warning("[PlayerAnimations] {0}: entry without meta.code or animation, skipped", asset.Key);
+                        api.Logger.Warning("[PlayerAnimations] {0}: entry without meta.code, meta.animation or animation, skipped", asset.Key);
                         continue;
                     }
 
@@ -114,8 +115,24 @@ namespace ArcanumLib.PlayerAnimations
 
             // Only known codes are relayed: a client cannot make others play arbitrary vanilla animations.
             string start = Known(packet.Start) ? packet.Start : "";
-            string stop = string.Join(",", (packet.Stop ?? "").Split(',').Where(Known));
+            string stop = FilterStops(packet.Stop, metas);
+            if (start.Length == 0 && stop.Length == 0) return;
             SetServer(fromPlayer.Entity, start, stop, includeSelf: false);   // the sender already plays it locally
+        }
+
+        // Retain at most one stop per registered animation. Avoid a large split array for a repeated code.
+        internal static string FilterStops(string stops, IReadOnlyDictionary<string, AnimationMetaData> known)
+        {
+            if (string.IsNullOrWhiteSpace(stops) || known.Count == 0) return "";
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var accepted = new List<string>();
+            foreach (var range in stops.AsSpan().Split(','))
+            {
+                var code = stops[range];
+                if (known.ContainsKey(code) && seen.Add(code)) accepted.Add(code);
+                if (accepted.Count == known.Count) break;
+            }
+            return string.Join(",", accepted);
         }
 
         private bool Known(string code) => !string.IsNullOrWhiteSpace(code) && metas.ContainsKey(code);

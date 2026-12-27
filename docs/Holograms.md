@@ -84,7 +84,7 @@ The renderer:
 - registers itself with `EnumRenderStage.Ortho`
 - returns `RenderRange` from the source
 - checks distance each frame
-- regenerates the texture when the version or text changes
+- regenerates the texture when the version changes. Increment it whenever the displayed text changes
 - projects the world position and calls `Render2DTexture`
 
 Call `_hologramRenderer.UpdateSettings()` when external settings change and you want to force a re-render.
@@ -107,7 +107,13 @@ _hologramRenderer = new AreaHologramRenderer(
     range: 48,
     yRange: 8,
     maxSources: 20,
-    renderKey: "mydomain:area-holo");
+    renderKey: "mydomain:area-holo")
+{
+    OcclusionCheckIntervalMs = 500,
+    CacheRefreshIntervalMs = 3000,
+    CacheRefreshMoveThresholdBlocks = 16,
+    MaxTextureRegensPerFrame = 2
+};
 ```
 
 `AreaHologramRenderer`:
@@ -117,6 +123,12 @@ _hologramRenderer = new AreaHologramRenderer(
 - caches textures and reuses them while the source version is unchanged
 - renders each visible, non-occluded source with distance scaling
 - limits the number of active sources with `maxSources`
+
+## Visibility and frame cost
+
+Both renderers check line of sight on the first eligible frame unless the source allows visibility through walls. The default `OcclusionCheckIntervalMs` is 1000. Lower it for faster reactions to movement at the cost of more raycasts.
+
+The area renderer scans immediately, then every 2000 ms by default or after moving 12 blocks along any axis. It generates at most one texture per frame by default. Increase the texture budget for faster initial display if frame time permits. All four settings take positive integers and apply only to that renderer. The example above changes all four.
 
 ## Per-line custom drawing
 

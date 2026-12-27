@@ -1,5 +1,6 @@
 using ArcanumLib.Blocks.Clock;
 using Newtonsoft.Json.Linq;
+using Vintagestory.API.Util;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
@@ -9,6 +10,19 @@ namespace ArcanumLib.Tests.Unit;
 
 public class ClockTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1 << 23)]
+    [InlineData(0xFFFFFF)]
+    public void ClockDialog_SavePacketPreservesTheSchedule(int hours)
+    {
+        Assert.Equal(4001, BlockEntityClock.PacketSave);
+        Assert.True(typeof(IClockSettingsDialog).IsAssignableFrom(typeof(GuiDialogClock)));
+        var bytes = SerializerUtil.Serialize(new ClockSettingsData { EnabledHours = hours });
+        var received = SerializerUtil.Deserialize<ClockSettingsData>(bytes);
+        Assert.Equal(hours, received.EnabledHours);
+    }
+
     [Theory]
     [InlineData(0, 12)]
     [InlineData(1, 1)]
@@ -126,5 +140,18 @@ public class ClockTests
             var b = Mat4f.MulWithVec4(actual.Values, p);
             for (int i = 0; i < 3; i++) Assert.Equal(a[i], b[i], 3);
         }
+    }
+
+    [Theory]
+    [InlineData(600, 2100, 600, 2100)]
+    [InlineData(0, 750, 1800, 750)]
+    [InlineData(950, -1, 950, 1800)]
+    public void NoteIntervalsAreIndependent(int year, int warning, int expectedYear, int expectedWarning)
+    {
+        var attributes = JObject.FromObject(new { clock = new { newYearNoteIntervalMs = year, warningNoteIntervalMs = warning } });
+        var cfg = ClockConfig.From(new Block { Attributes = new JsonObject(attributes) });
+        Assert.Equal(expectedYear, cfg.NewYearNoteIntervalMs);
+        Assert.Equal(expectedWarning, cfg.WarningNoteIntervalMs);
+        Assert.Equal(1800, ClockConfig.From(null).WarningNoteIntervalMs);
     }
 }

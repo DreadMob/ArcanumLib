@@ -234,3 +234,7 @@ entity.ReceiveDamage(DamageHelper.CreateHeal(), -30f);
 | `CreateInternal(type, [ignoreInvFrames])` | Internal damage (self-damage, costs). |
 | `CreateInternal(type, damageTier, knockbackStrength, [ignoreInvFrames])` | Internal with tier and knockback. |
 | `CreateHeal([ignoreInvFrames])` | Healing damage source. |
+
+## Audio decoding
+
+`ArcanumLib.Audio.Flac.FlacFile(Stream)` owns its input. `ReadPcm16` fills a byte buffer with interleaved signed 16-bit samples. Check `CanSeek` before seeking. `ArcanumLib.Audio.NLayer.MpegFile(Stream)` leaves the caller's stream open. The filename overload owns its file. Use `ReadSamples(float[], index, count)` for interleaved samples. Dispose each decoder. Neither decoder schedules game audio playback.

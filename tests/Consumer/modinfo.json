@@ -1,0 +1,11 @@
+{
+  "type": "code",
+  "modid": "arcanumexample",
+  "name": "Arcanum Example",
+  "version": "1.0.0",
+  "side": "universal",
+  "dependencies": {
+    "game": "1.22.1",
+    "arcanumlib": "1.0.0"
+  }
+}

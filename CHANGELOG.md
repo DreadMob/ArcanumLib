@@ -4,7 +4,28 @@ All notable changes to ArcanumLib are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## 1.0.0
+
+First stable package for Vintage Story 1.22.x from 1.22.1. Install the same ZIP on both sides. The [migration guide](docs/GettingStarted.md#compatibility-and-migration) covers backups, installation and existing RC consumers.
+
+### Changes since 1.0.0-rc.19
+
+- Both hologram renderers check visibility immediately. Area scans, texture generation, raycasts and grid terrain work have per-view budgets.
+- Debug messages and missing icons have configurable retry windows and bounded histories. Logger flush and file disposal now synchronize with writes. Evicting a missing icon allows an immediate retry.
+- Machine refusals respect the cooldown even at world time zero. Clocks accept separate New Year and storm warning intervals.
+- Clock block entities can override `CreateSettingsDialog`. Implement `IClockSettingsDialog` to receive the server schedule. The save packet stays compatible.
+- Fitted slots follow the game palette. `GuiElementSlotWell.PaintNative` draws a passive slot background with the game's own renderer.
+- Shared services survive shutdown of one of their scopes. The surviving side recovers its API, world cleanups register once, and only the client removes its rendering patches.
+- `ModConfig<T>` restores the previous value on a failing callback. Check `ConfigResultKind.CallbackFailed`. An in-memory config now survives a failed disk reload.
+- `PassportPolicy.WriteLiveCopies` can disable automatic snapshots. Invalid policies block imports until repaired. Failed ledger loads block reapplication.
+- `ChunkTerrainSource` accepts cache capacity and retry delay. The new `Process(maxRenders, maxLookups)` overload budgets database work. Missing-tile state is bounded.
+- The animation relay filters duplicate and unknown stop requests. Malformed definitions without a target animation are skipped with a warning.
+- Versioned deterministic ZIP, SHA-256, NLayer attribution, locked test dependencies, a standalone consumer and a two-version Linux verification workflow.
+
+### Earlier release candidates
+
+The stable line includes world passports and privacy helpers, save failure backups, shutdown persistence, side-aware services, multiblock fillers up to 23 cells above the base, client placement and mining previews, map color fixes, and MP3 and FLAC decoders.
+
 
 ### Added
 
@@ -95,7 +116,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `ModDataStore` migration now passes `JToken` directly instead of re-serializing.
 - `ItemCharge` legacy suffix handling simplified.
 
-## [1.0.0-rc1] - 2025-XX-XX
+## 1.0.0-rc1
 
 ### Added
 
@@ -110,6 +131,3 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `PlaytimeTracker`, `PityTracker`, `CooldownTracker`, and `InventoryChangeTracker`.
 - `ItemCharge` and `ItemMode` helpers.
 - `ArcanumServices` lightweight service registry.
-
-[Unreleased]: https://github.com/dreadmob/arcanumlib/compare/v1.0.0-rc1...HEAD
-[1.0.0-rc1]: https://github.com/dreadmob/arcanumlib/releases/tag/v1.0.0-rc1

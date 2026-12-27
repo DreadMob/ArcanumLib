@@ -124,6 +124,29 @@ public class ArcanumServiceRegistryTests
         Assert.Same(own, registry.GetForSide<IServiceA>(EnumAppSide.Client));
     }
 
+    [Fact]
+    public void ScopedShutdown_PreservesSharedServiceUntilLastSideLeaves()
+    {
+        using var registry = new ArcanumServiceRegistry();
+        var shared = new MultiInterfaceService();
+        registry.Register<IServiceA>(shared, ArcanumServiceScope.Client);
+        registry.Register<IServiceB>(shared, ArcanumServiceScope.Server);
+        registry.Shutdown(ArcanumServiceScope.Server);
+        Assert.Equal(0, shared.DisposeCount);
+        Assert.Same(shared, registry.GetForSide<IServiceA>(EnumAppSide.Client));
+        registry.Shutdown(ArcanumServiceScope.Client);
+        Assert.Equal(1, shared.DisposeCount);
+    }
+
+    [Fact]
+    public void DisposedRegistry_RejectsNewServicesBeforeCallingFactory()
+    {
+        var registry = new ArcanumServiceRegistry();
+        registry.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => registry.Register(new object()));
+        Assert.Throws<ObjectDisposedException>(() => registry.EnsureInitialized<object>(() => throw new Exception()));
+    }
+
     private interface IServiceA { }
 
     private interface IServiceB { }

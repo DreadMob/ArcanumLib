@@ -45,7 +45,9 @@ var store = ModDataStore.GetOrCreate<MySaveData>(sapi, "mymod", "state", dataVer
 
 ```csharp
 store.Load();
+if (store.LoadFailed) return;
 store.Data.Counter++;
+store.MarkDirty();
 store.Save();
 ```
 
@@ -60,7 +62,8 @@ var store = ModDataStore.GetOrCreate(
     sapi, "mymod", "counters", 1,
     () => new Dictionary<string, int>());
 
-store.Data["players"]++;
+store.Data["players"] = store.Data.GetValueOrDefault("players") + 1;
+store.MarkDirty();
 store.Save();
 ```
 
@@ -74,27 +77,12 @@ var store = ModDataStore.GetOrCreate<MySaveData>("mymod", "state", 1);
 
 ## ModSystem integration
 
-```csharp
-public class MyModSystem : ModSystem
-{
-    private IModDataStore<MySaveData>? store;
-
-    public override void StartServerSide(ICoreServerAPI sapi)
-    {
-        store = ModDataStore.GetOrCreate<MySaveData>(sapi, "mymod", "state", 1);
-    }
-
-    public override void OnSaveGameData()
-    {
-        store?.Save();
-    }
-}
-```
+Register a store in `StartServerSide` after `ArcanumDataModSystem` starts. Add migrations before first accessing `Data`. Mutate the live object on the server thread after the save is ready. Call `MarkDirty()` after each change. The library saves dirty stores on world saves and graceful shutdown. See the compiled `tests/Consumer/WelcomeSystem.cs` example.
 
 ## Notes
 
 - `ModDataStore` is **server-side only**.
-- In unit tests, register a test `ICoreServerAPI` in `ArcanumServices` under `ArcanumServiceScope.Server` (e.g., `ArcanumServices.Register<ICoreServerAPI>(sapi, ArcanumServiceScope.Server)`) or use the overload that accepts `sapi` directly.
+- Both facade overloads require a registered `ModDataStoreRegistry`. In isolated tests you can instantiate the registry and call its `GetOrCreate` overload with a test API.
 - Increment `dataVersion` when the data shape changes; future migrations can check this value.
 - `MarkDirty()` must be called when `Data` is modified, otherwise `Save()` is a no-op.
 - `IsDirty` returns `true` if the store has been modified since the last successful `Save()`.

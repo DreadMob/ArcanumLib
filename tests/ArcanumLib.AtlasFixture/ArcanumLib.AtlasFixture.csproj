@@ -6,7 +6,6 @@
     <Nullable>enable</Nullable>
     <IsTestProject>false</IsTestProject>
     <IsPackable>false</IsPackable>
-    <VINTAGE_STORY Condition="'$(VINTAGE_STORY)' == '' AND Exists('$(MSBuildThisFileDirectory)..\..\..\vintagestory\VintagestoryAPI.dll')">$(MSBuildThisFileDirectory)..\..\..\vintagestory</VINTAGE_STORY>
   </PropertyGroup>
 
   <ItemGroup>

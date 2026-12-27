@@ -18,14 +18,14 @@ nav_order: 21
     "meta": { "code": "mymod-castbolt", "animation": "mymod-castbolt", "weight": 10,
               "blendMode": "Average", "easeInSpeed": 4, "easeOutSpeed": 4, "onAnimationEnd": "EaseOut" },
     "animation": { "name": "castbolt", "code": "mymod-castbolt", "quantityframes": 30,
-                   "onActivityStopped": "EaseOut", "keyframes": [ { "frame": 0, "elements": { ... } } ] }
+                   "onActivityStopped": "EaseOut", "keyframes": [ { "frame": 0, "elements": {} } ] }
   }
 ] }
 ```
 
 - `meta` is what `player.json` would hold for the animation (blend modes, weights, ease speeds); `animation` is what the shape would hold (keyframes).
 - An entry whose code ends with `-fp` is the first-person variant of the one without it and is picked by the game automatically.
-- Codes are lowercase; keyframes must stay below `quantityframes` (loops wrap by themselves).
+- Replace the empty elements object with your model’s bone transforms. Set both `meta.code` and `meta.animation`. Codes are lowercase; keyframes must stay below `quantityframes` (loops wrap by themselves).
 - Files are read from every asset domain, not per mod id.
 
 ArcanumLib adds the behavior `alegacyplayeranimations` to the player entity itself (patch in its own assets) — nothing to patch in your mod.

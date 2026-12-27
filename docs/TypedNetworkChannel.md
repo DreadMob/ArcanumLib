@@ -19,37 +19,22 @@ has_children: true
 
 ## Quick example
 
+The compiled example in `tests/Consumer/WelcomeSystem.cs` sends the number of visits when a player joins. It uses a `[ProtoContract]` message with a public parameterless constructor and a stable `[ProtoMember(1)]` integer. Register message types in the same order on both sides. Run channel registration on the appropriate game thread.
+
 ```csharp
-using ArcanumLib.Network;
+// StartServerSide
+var server = ArcanumChannelHub.GetOrCreate(sapi, "arcanumexample-welcome")
+    .AddMessageType<Welcome>();
 
-public class MyMessage { public string Value; }
+// StartClientSide
+ArcanumChannelHub.GetOrCreate(capi, "arcanumexample-welcome")
+    .On<Welcome>(msg => capi.Logger.Notification("Visits {0}", msg.Visits));
 
-public override void StartServerSide(ICoreServerAPI sapi)
-{
-    var ch = new TypedNetworkChannel(sapi, "mymod:mychannel")
-        .OnServer<MyMessage>((player, msg) => sapi.Logger.Notification("Got {0} from {1}", msg.Value, player.PlayerName));
-
-    // Broadcast
-    ch.Send(new MyMessage { Value = "hello" });
-
-    // Targeted
-    ch.SendToPlayer(new MyMessage { Value = "hello you" }, player);
-
-    // To a filtered list
-    ch.SendToPlayers(new MyMessage { Value = "hello group" }, onlinePlayers.Where(p => p.HasPrivilege("special")));
-
-    // To everyone except the sender
-    ch.SendToAllExcept(new MyMessage { Value = "not you" }, player);
-}
-
-public override void StartClientSide(ICoreClientAPI capi)
-{
-    var ch = new TypedNetworkChannel(capi, "mymod:mychannel")
-        .On<MyMessage>(msg => capi.ShowChatMessage($"Server says: {msg.Value}"));
-
-    ch.Send(new MyMessage { Value = "hi" });
-}
+// Server, once the receiving player is ready
+server.SendToPlayer(new Welcome { Visits = 1 }, player);
 ```
+
+For client requests use `OnServer<T>` and validate the sender, permitted actions and payload before changing the world. The typed wrapper handles transport. For block entities see [packet security](PacketSecurity.md).
 
 ## API overview
 

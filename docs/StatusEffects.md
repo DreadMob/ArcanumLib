@@ -28,6 +28,7 @@ public interface IStatusEffect
     EnumStackMode StackMode { get; }
     int MaxStacks { get; }
     bool PersistThroughDeath { get; }
+    bool HasTick { get; } // defaults to true
     EffectCategory Category { get; }   // Buff, Debuff, or None
     IReadOnlyCollection<string> Tags { get; }  // "fire", "slow", "poison", ...
 
@@ -45,7 +46,7 @@ Effects can be classified as `Buff`, `Debuff`, or `None`. This enables dispel-by
 using ArcanumLib.Core;
 using ArcanumLib.Effects;
 
-var svc = ArcanumServices.Get<IStatusEffectService>()!;
+var svc = ArcanumServices.GetFor<IStatusEffectService>(api)!;
 svc.RemoveByCategory(entity, EffectCategory.Debuff);
 ```
 
@@ -54,18 +55,19 @@ svc.RemoveByCategory(entity, EffectCategory.Debuff);
 Effects can be tagged (e.g. `"fire"`, `"slow"`). Entities can be made immune to or resistant to specific tags:
 
 ```csharp
+var resistance = ArcanumServices.GetFor<IEffectResistanceService>(api)!;
 // Full immunity — effects with "fire" tag are rejected entirely
-svc.AddImmunity(entity, "fire");
+resistance.AddImmunity(entity, "fire");
 
 // 50% resistance — effects with "slow" tag last half as long
-svc.AddResistance(entity, "slow", 0.5f);
+resistance.AddResistance(entity, "slow", 0.5f);
 
 // Check
-bool isImmune = svc.IsImmune(entity, "fire");
+bool isImmune = resistance.IsImmune(entity, "fire");
 
 // Remove
-svc.RemoveImmunity(entity, "fire");
-svc.RemoveResistance(entity, "slow");
+resistance.RemoveImmunity(entity, "fire");
+resistance.RemoveResistance(entity, "slow");
 ```
 
 Resistance reduces the effective duration: `actualDuration = baseDuration * (1 - resistance)`. A resistance of 1.0 is equivalent to full immunity.
@@ -85,7 +87,7 @@ Resistance reduces the effective duration: `actualDuration = baseDuration * (1 -
 using ArcanumLib.Core;
 using ArcanumLib.Effects;
 
-var svc = ArcanumServices.Get<IStatusEffectService>()!;
+var svc = ArcanumServices.GetFor<IStatusEffectService>(api)!;
 var instance = svc.Apply(entity, new SlowEffect(), durationMs: 10000);
 ```
 
@@ -137,7 +139,7 @@ public class SlowEffect : IStatusEffect
 
 ### Stat modifier effect
 
-For simple stat changes, inherit from `StatModifierEffect`:
+For simple stat changes, create a `StatModifierEffect`:
 
 ```csharp
 var speedBuff = new StatModifierEffect(
@@ -164,4 +166,4 @@ Use events to drive UI, logging, or side effects without touching effect classes
 - `StatusEffectService` is registered in `ArcanumServices` by `StatusEffectModSystem` during `StartClientSide` / `StartServerSide`.
 - Its 1 s tick listener starts with the first successful `Apply` (an `Apply` from a worker thread queues the start onto the main thread) and stops on the tick that leaves the service empty. A replacement `IStatusEffectService` registered by a mod before it starts is ticked all the time (it cannot say when it is empty).
 - `StatusEffectModSystem.Dispose()` unregisters the service and clears state on world unload.
-- Methods are safe to call before the service is ready; they will return no-ops / empty results when the service is not registered.
+- Resolve services after side startup. Earlier lookups can return null. Detach any event handlers your mod installed during disposal.

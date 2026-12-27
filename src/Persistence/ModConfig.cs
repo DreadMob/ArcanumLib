@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using Newtonsoft.Json;
 using Vintagestory.API.Common;
@@ -21,7 +20,9 @@ public enum ConfigResultKind
     /// <summary>Validation failed; the invalid config was rejected (defaults on the first load, the previous config on a reload).</summary>
     ValidationFailed,
     /// <summary>An I/O error occurred.</summary>
-    IOError
+    IOError,
+    /// <summary>The consumer rejected the proposed config by throwing from onLoaded.</summary>
+    CallbackFailed
 }
 
 /// <summary>
@@ -133,6 +134,25 @@ public sealed class ModConfig<T> where T : class, new()
     /// </summary>
     public string BrokenFilename => BrokenFilenameFor(_filename);
 
+    private ConfigResult Apply(T candidate, ConfigResult success)
+    {
+        var previous = Current;
+        Current = candidate;
+        try
+        {
+            _onLoaded?.Invoke(candidate);
+            _loaded = true;
+            return success;
+        }
+        catch (Exception ex)
+        {
+            Current = previous;
+            string message = $"Config callback for '{_filename}' failed: {ex.Message}";
+            _api.Logger?.Error("[ArcanumLib] {0}", message);
+            return new ConfigResult(ConfigResultKind.CallbackFailed, message);
+        }
+    }
+
     /// <summary>
     /// Loads the config from disk. If the file is missing, <c>new T()</c> is used. If it is invalid, the first load
     /// falls back to <c>new T()</c> and a later load keeps the previous <see cref="Current" />; the invalid file is
@@ -146,12 +166,9 @@ public sealed class ModConfig<T> where T : class, new()
             T? loaded = _api.LoadModConfig<T>(_filename);
             if (loaded == null)
             {
-                Current = new T();
-                _loaded = true;
                 _brokenFileOnDisk = false;
-                _onLoaded?.Invoke(Current);
                 _api.Logger?.Notification("[ArcanumLib] Config '{0}' not found; using defaults.", _filename);
-                return ConfigResult.DefaultsUsed($"Config '{_filename}' not found.");
+                return Apply(new T(), ConfigResult.DefaultsUsed($"Config '{_filename}' not found."));
             }
 
             if (_validate != null && !_validate(loaded))
@@ -162,11 +179,8 @@ public sealed class ModConfig<T> where T : class, new()
                 return ConfigResult.ValidationFailed($"Config '{_filename}' failed validation; {kept}.");
             }
 
-            Current = loaded;
-            _loaded = true;
             _brokenFileOnDisk = false;
-            _onLoaded?.Invoke(Current);
-            return ConfigResult.Success();
+            return Apply(loaded, ConfigResult.Success());
         }
         catch (Exception ex)
         {
@@ -182,10 +196,8 @@ public sealed class ModConfig<T> where T : class, new()
     {
         if (_loaded) return "keeping the previous config";
 
-        Current = new T();
-        _loaded = true;
-        _onLoaded?.Invoke(Current);
-        return "using defaults";
+        return Apply(new T(), ConfigResult.DefaultsUsed()).IsSuccess
+            ? "using defaults" : "defaults rejected by the config callback";
     }
 
     /// <summary>
@@ -294,9 +306,7 @@ public sealed class ModConfig<T> where T : class, new()
             if (_validate != null && !_validate(parsed))
                 return false;
 
-            Current = parsed;
-            _onLoaded?.Invoke(Current);
-            return true;
+            return Apply(parsed, ConfigResult.Success()).IsSuccess;
         }
         catch (Exception ex)
         {

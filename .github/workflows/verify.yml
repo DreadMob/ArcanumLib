@@ -1,0 +1,36 @@
+name: Verify release
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - game: '1.22.1'
+            digest: 58ef03e5850931e9e66e509e4de8912a410870e3fdd3b16d729fa711360c60a7
+          - game: '1.22.7'
+            digest: a7d4a520604590a96de812ee6c6baf4404d43d86cf1ec4fbac1b3a580b52c847
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Fetch and verify the official server
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 "https://cdn.vintagestory.at/gamefiles/stable/vs_server_linux-x64_${{ matrix.game }}.tar.gz" -o server.tar.gz
+          echo "${{ matrix.digest }}  server.tar.gz" | sha256sum -c -
+          VINTAGE_STORY="$RUNNER_TEMP/vintagestory"
+          echo "VINTAGE_STORY=$VINTAGE_STORY" >> "$GITHUB_ENV"
+          mkdir -p "$VINTAGE_STORY"
+          tar -xzf server.tar.gz -C "$VINTAGE_STORY"
+      - name: Build, test and load the packaged mod
+        run: bash build/verify.sh

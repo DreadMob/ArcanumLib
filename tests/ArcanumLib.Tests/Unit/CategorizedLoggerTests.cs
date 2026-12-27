@@ -268,4 +268,87 @@ public class CategorizedLoggerTests : IDisposable
 
         return api;
     }
+
+    [Fact]
+    public void ConcurrentDuplicatesInOneTickAreLoggedOnce()
+    {
+        var api = CreateApi(_tempRoot);
+        api.World.ElapsedMilliseconds.Returns(0L);
+        using var logger = new CategorizedLogger(api, new LogConfig { Mode = LogMode.Debug });
+        Parallel.For(0, 40, _ => logger.Debug("machines", "tick"));
+        logger.FlushAll();
+        Assert.Single(File.ReadAllLines(Path.Combine(_tempRoot, "mod", "machines.log")));
+    }
+
+    [Fact]
+    public void DebugWindowExpiresWithoutSlidingAndEvictsOldestFirst()
+    {
+        var api = CreateApi(_tempRoot);
+        long now = 0;
+        api.World.ElapsedMilliseconds.Returns(_ => now);
+        var config = new LogConfig { Mode = LogMode.Debug, DebugThrottleMs = 30, MaxDebugKeys = 2, FlushIntervalMs = 0 };
+        using var logger = new CategorizedLogger(api, config);
+        logger.Debug("test", "a");
+        now = 29;
+        logger.Debug("test", "a");
+        now = 30;
+        logger.Debug("test", "a");
+        logger.Debug("test", "b");
+        logger.Debug("test", "c");
+        logger.Debug("test", "b");
+        logger.Debug("test", "a");
+        now = 0;
+        logger.Debug("test", "a");
+        config.DebugThrottleMs = 0;
+        logger.Debug("test", "a");
+        var lines = File.ReadAllLines(Path.Combine(_tempRoot, "mod", "test.log"));
+        Assert.Equal("aabcaaa", new string(lines.Select(line => line[^1]).ToArray()));
+    }
+
+    [Fact]
+    public void DisablingFilesFlushesAndReleasesWriters()
+    {
+        var api = CreateApi(_tempRoot);
+        api.World.ElapsedMilliseconds.Returns(0L);
+        using ICategorizedLogger logger = new CategorizedLogger(api);
+        logger.Info("tasks", "before");
+        logger.ApplyConfig(new LogConfig { EnableFileLog = false });
+        var path = Path.Combine(_tempRoot, "mod", "tasks.log");
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+        logger.Info("tasks", "disabled");
+        logger.ApplyConfig(new LogConfig());
+        logger.Info("tasks", "after");
+        logger.Dispose();
+        logger.FlushAll();
+        Assert.Equal(2, File.ReadAllLines(path).Length);
+        Assert.DoesNotContain("disabled", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void LoggingLimitsRejectInvalidValues()
+    {
+        var config = new LogConfig();
+        Assert.Equal(1000, config.DebugThrottleMs);
+        Assert.Equal(5000, config.FlushIntervalMs);
+        Assert.Throws<ArgumentOutOfRangeException>(() => config.MaxDebugKeys = 0);
+        Assert.Throws<ArgumentOutOfRangeException>(() => config.DebugThrottleMs = -1);
+        Assert.Throws<ArgumentOutOfRangeException>(() => config.FlushIntervalMs = -1);
+    }
+
+    [Fact]
+    public void ConcurrentFlushAndAliasWritesPreserveEveryLine()
+    {
+        var api = CreateApi(_tempRoot);
+        api.World.ElapsedMilliseconds.Returns(0L);
+        using var logger = new CategorizedLogger(api);
+        Parallel.For(0, 100, i =>
+        {
+            logger.Info(i % 2 == 0 ? "jobs/run" : @"jobs\run", $"job {i}");
+            if (i % 4 == 0) logger.FlushAll();
+        });
+        logger.FlushAll();
+        var rows = File.ReadAllLines(Path.Combine(_tempRoot, "mod", "jobs", "run.log"));
+        Assert.Equal(100, rows.Length);
+        Assert.Equal(100, rows.Select(row => row.Split("job ").Last()).Distinct().Count());
+    }
 }

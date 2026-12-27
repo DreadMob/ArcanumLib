@@ -1,4 +1,8 @@
 {
+ "config-save-failed": "Could not save the settings.",
+ "config-validation-failed": "The settings failed validation.",
+ "gui-pending": "Applying changes…",
+ "gui-pending-timeout": "The server hasn’t confirmed the changes.",
  "privacy-unknown": "Unknown",
  "clock-settings-title": "Clock Chime Hours",
  "clock-settings-hint": "Click a clock hand to toggle the chime hour.",

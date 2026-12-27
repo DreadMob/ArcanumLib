@@ -9,75 +9,34 @@ nav_order: 1
 
 Typed configuration wrapper with load, save, validation, and defaults.
 
-## What is it for?
+## Choose a file
 
-`ModConfig<T>` wraps the Vintage Story mod config system with a typed configuration object. It handles loading, saving, validation, and fallback defaults so your mod does not need to repeat boilerplate JSON parsing and error handling.
+Use `ArcanumLib.Persistence.ModConfig<T>` for settings in the active data directory's `ModConfig` folder. Server and client settings are separate. The library does not send them to players. For world-specific data see [ModDataStore](ModDataStore.md).
 
-## When to use it
-
-- Your mod has a `config.json` that should be editable by server operators.
-- You want typed access to config values instead of raw `JsonObject` calls.
-- You need validation with structured error reporting.
-- You want safe defaults when the config file is missing or corrupt.
-
-## Quick example
+Use a mod-specific relative file name. Inside a system with a public `Settings` class and a positive default `Limit`, use the following calls.
 
 ```csharp
-using ArcanumLib.Persistence;
-
-public class MyConfig
+var config = new ModConfig<Settings>(api, "arcanumexample.json",
+    validate: settings => settings.Limit > 0);
+var result = config.Load();
+if (result.Kind == ConfigResultKind.DefaultsUsed)
 {
-    public int MaxItems { get; set; } = 100;
-    public bool DebugMode { get; set; } = false;
-}
-
-var config = new ModConfig<MyConfig>(
-    api,
-    filename: "MyMod",
-    defaults: () => new MyConfig());
-
-config.Load();
-int max = config.Current.MaxItems;
-```
-
-## API overview
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `Load()` | `ConfigResult` | Loads, validates, and applies defaults. |
-| `Save()` | `ConfigResult` | Serializes and stores the current config. |
-| `Reload()` | `ConfigResult` | Re-loads from disk. |
-| `TryApplyJson(string)` | `bool` | Applies a JSON string with validation; `false` keeps the current config. |
-| `ToJson()` | `string` | The current config as indented JSON. |
-| `Current` | `T` | The currently loaded config instance. |
-
-### ConfigResult
-
-```csharp
-public readonly struct ConfigResult
-{
-    public ConfigResultKind Kind { get; }  // Success, DefaultsUsed, ParseFailed, ValidationFailed, IOError
-    public string? Message { get; }
-    public bool IsSuccess { get; }         // Success or DefaultsUsed
+    var saved = config.Save();
+    if (!saved.IsSuccess) api.Logger.Error("[Example] {0}", saved.Message);
 }
 ```
 
-### Validation
+`Settings` must be a reference type with a public parameterless constructor. Choose valid defaults because the validator runs on supplied values. An administrator can set `{ "Limit": 16 }`.
 
-Pass a `validate` predicate to the constructor:
+## Outcomes
 
-```csharp
-var config = new ModConfig<MyConfig>(
-    api,
-    "MyMod",
-    () => new MyConfig(),
-    validate: c => c.MaxItems > 0);
-```
+| Operation | What to handle |
+| --- | --- |
+| `Load()` or `Reload()` | `Success` and `DefaultsUsed` have `IsSuccess == true`. A missing file resets to defaults. Call `Save()` explicitly to create it. |
+| Parse or validation failure | `ParseFailed` or `ValidationFailed`. First load supplies defaults. A reload retains the live value. Inspect `Message`. |
+| `onLoaded` throws during application | `CallbackFailed`. The previous reference is restored. Avoid irreversible side effects in callbacks. |
+| `TryApplyJson(json)` | Validates and applies in memory. Returns false on parse, validation or callback failure. A successful call counts as a live value for later reloads. |
+| `Save()` | Writes the current object. A failed backup or write returns `IOError`. |
+| `ToJson()` | Serializes with the supplied Newtonsoft settings, indented by default. Disk reads use Vintage Story's typed config loader. |
 
-## Notes
-
-- `Load()` uses defaults when the file is missing.
-- A file that cannot be parsed or fails validation gives defaults on the first load; a later `Load()`/`Reload()` keeps the previous `Current`. The result is `ParseFailed` or `ValidationFailed` and the error is logged.
-- Before `Save()` overwrites a file that failed to load, the file is copied to `BrokenFilename` (`<name>.broken.json`). If that copy fails, nothing is written and the result is `IOError`.
-- `Save()` serializes using Newtonsoft.Json with indented formatting.
-- The config type `T` must have a parameterless constructor.
+Before overwriting an invalid file the wrapper attempts to preserve it as `<name>.broken.json`. Archive that copy before another repair. Do not save unconditionally after a failed load. See [passport policy](PlayerTransfer.md) for the library's own server settings.

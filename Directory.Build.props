@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <VINTAGE_STORY Condition="'$(VINTAGE_STORY)' == '' and Exists('$(MSBuildThisFileDirectory)../vintagestory/VintagestoryAPI.dll')">$(MSBuildThisFileDirectory)../vintagestory</VINTAGE_STORY>
+  </PropertyGroup>
+</Project>

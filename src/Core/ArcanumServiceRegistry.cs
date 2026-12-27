@@ -14,6 +14,11 @@ namespace ArcanumLib.Core;
 /// </summary>
 public sealed class ArcanumServiceRegistry : IDisposable
 {
+    private static readonly ArcanumServiceScope[] AllScopes = [ArcanumServiceScope.Global, ArcanumServiceScope.Server, ArcanumServiceScope.Client, ArcanumServiceScope.World];
+    private static readonly ArcanumServiceScope[] ServerScopes = [ArcanumServiceScope.Server, ArcanumServiceScope.Global, ArcanumServiceScope.World];
+    private static readonly ArcanumServiceScope[] ClientScopes = [ArcanumServiceScope.Client, ArcanumServiceScope.Global, ArcanumServiceScope.World];
+    private static readonly ArcanumServiceScope[] SharedScopes = [ArcanumServiceScope.Global, ArcanumServiceScope.World];
+
     private readonly Dictionary<(Type, ArcanumServiceScope), object> _services = new();
     private readonly object _syncLock = new();
     private readonly HashSet<object> _disposing = new(ReferenceEqualityComparer.Instance);
@@ -31,25 +36,21 @@ public sealed class ArcanumServiceRegistry : IDisposable
     {
         if (service == null) throw new ArgumentNullException(nameof(service));
 
-        object? previous = null;
+        object? previous;
         lock (_syncLock)
         {
+            ObjectDisposedException.ThrowIf(_disposed || _disposing.Contains(service), this);
             var key = (typeof(T), scope);
-            if (_services.TryGetValue(key, out previous) && !ReferenceEquals(previous, service))
-            {
-                ArcanumRuntime.Current?.Api?.Logger?.Warning(
-                    "[ArcanumLib] Service {0} in scope {1} is being overwritten; previous instance will be disposed now.",
-                    typeof(T).FullName, scope);
-            }
-
+            _services.TryGetValue(key, out previous);
+            if (ReferenceEquals(previous, service)) return;
             _services[key] = service;
-            if (previous != null && IsRegisteredLocked(previous)) previous = null;
         }
 
-        if (previous != null && !ReferenceEquals(previous, service))
-        {
-            TryDispose(previous);
-        }
+        if (previous == null) return;
+        // Do not acquire the runtime lock or call external logging code under the registry lock.
+        TryDispose(previous);
+        ArcanumRuntime.Current?.Api?.Logger?.Warning(
+            "[ArcanumLib] Service {0} in scope {1} was replaced.", typeof(T).FullName, scope);
     }
 
     /// <summary>
@@ -112,24 +113,7 @@ public sealed class ArcanumServiceRegistry : IDisposable
     /// <param name="scope">The scope to search, or <c>null</c> to search all scopes.</param>
     /// <returns>The registered service instance, or <c>null</c> if no service is registered.</returns>
     public T? Get<T>(ArcanumServiceScope? scope = null) where T : class
-    {
-        lock (_syncLock)
-        {
-            if (scope.HasValue)
-            {
-                return _services.TryGetValue((typeof(T), scope.Value), out var service) ? (T)service : null;
-            }
-
-            foreach (var s in new[] { ArcanumServiceScope.Global, ArcanumServiceScope.Server, ArcanumServiceScope.Client, ArcanumServiceScope.World })
-            {
-                if (_services.TryGetValue((typeof(T), s), out var service))
-                {
-                    return (T)service;
-                }
-            }
-            return null;
-        }
-    }
+        => (T?)Get(typeof(T), scope);
 
     /// <summary>
     /// Returns the registered service of type <typeparamref name="T" /> visible to <paramref name="side" />:
@@ -155,9 +139,9 @@ public sealed class ArcanumServiceRegistry : IDisposable
         if (type == null) throw new ArgumentNullException(nameof(type));
         var scopes = side switch
         {
-            EnumAppSide.Server => new[] { ArcanumServiceScope.Server, ArcanumServiceScope.Global, ArcanumServiceScope.World },
-            EnumAppSide.Client => new[] { ArcanumServiceScope.Client, ArcanumServiceScope.Global, ArcanumServiceScope.World },
-            _ => new[] { ArcanumServiceScope.Global, ArcanumServiceScope.World }
+            EnumAppSide.Server => ServerScopes,
+            EnumAppSide.Client => ClientScopes,
+            _ => SharedScopes
         };
         lock (_syncLock)
         {
@@ -198,6 +182,7 @@ public sealed class ArcanumServiceRegistry : IDisposable
 
         lock (_syncLock)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_services.TryGetValue((typeof(T), scope), out var existing) && existing is T t)
             {
                 return t;
@@ -205,6 +190,7 @@ public sealed class ArcanumServiceRegistry : IDisposable
 
             var created = factory();
             if (created == null) throw new InvalidOperationException($"Factory for {typeof(T).Name} returned null.");
+            ObjectDisposedException.ThrowIf(_disposed || _disposing.Contains(created), this);
             _services[(typeof(T), scope)] = created;
             return created;
         }
@@ -226,7 +212,7 @@ public sealed class ArcanumServiceRegistry : IDisposable
                 return _services.TryGetValue((type, scope.Value), out var service) ? service : null;
             }
 
-            foreach (var s in new[] { ArcanumServiceScope.Global, ArcanumServiceScope.Server, ArcanumServiceScope.Client, ArcanumServiceScope.World })
+            foreach (var s in AllScopes)
             {
                 if (_services.TryGetValue((type, s), out var service))
                 {
@@ -297,8 +283,11 @@ public sealed class ArcanumServiceRegistry : IDisposable
     /// </summary>
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lock (_syncLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
         Shutdown();
     }
 
@@ -309,7 +298,8 @@ public sealed class ArcanumServiceRegistry : IDisposable
         // A service whose Dispose unregisters itself re-enters here: dispose it once.
         lock (_syncLock)
         {
-            if (!_disposing.Add(service)) return;
+            // A scoped shutdown may leave a second alias alive on the other side.
+            if (IsRegisteredLocked(service) || !_disposing.Add(service)) return;
         }
 
         try { disposable.Dispose(); }

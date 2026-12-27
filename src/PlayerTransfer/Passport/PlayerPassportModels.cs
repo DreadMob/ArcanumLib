@@ -104,6 +104,9 @@ namespace ArcanumLib.PlayerTransfer.Passport
     {
         public const string FileName = "alegacy-transfer-policy.json";
 
+        /// <summary>Write fallback character snapshots on disconnect and world save. Existing files are retained.</summary>
+        public bool WriteLiveCopies { get; set; } = true;
+
         public Dictionary<string, string> Categories { get; set; } = DefaultCategories();
 
         /// <summary>Key: player name or uid.</summary>
@@ -168,8 +171,15 @@ namespace ArcanumLib.PlayerTransfer.Passport
             foreach (var kv in Categories ?? new Dictionary<string, string>())
                 if (!TryParseMode(kv.Value, out _)) yield return $"category '{kv.Key}': unknown mode '{kv.Value}'";
             foreach (var p in Players ?? new Dictionary<string, PassportPlayerPolicy>())
-                foreach (var kv in p.Value?.Categories ?? new Dictionary<string, string>())
+            {
+                if (p.Value == null || p.Value.Categories == null)
+                {
+                    yield return $"player '{p.Key}': expected a player policy with categories";
+                    continue;
+                }
+                foreach (var kv in p.Value.Categories)
                     if (!TryParseMode(kv.Value, out _)) yield return $"player '{p.Key}', category '{kv.Key}': unknown mode '{kv.Value}'";
+            }
         }
     }
 

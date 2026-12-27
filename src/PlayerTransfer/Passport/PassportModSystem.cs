@@ -88,6 +88,8 @@ namespace ArcanumLib.PlayerTransfer.Passport
         }
 
         public PassportPolicy Policy => policy;
+        /// <summary>Reason imports are suspended until a successful policy reload, or null.</summary>
+        public string? PolicyError { get; private set; }
         public PassportLedgerData Ledger => ledger!.Data;
         public string RootPath => sapi!.GetOrCreateDataPath(DataFolder);
         public string WorldId => sapi!.World.SavegameIdentifier ?? "world";
@@ -95,17 +97,29 @@ namespace ArcanumLib.PlayerTransfer.Passport
         /// <summary>Re-reads <c>ModConfig/alegacy-transfer-policy.json</c>, writing the defaults when it is missing.</summary>
         public PassportPolicy ReloadPolicy()
         {
-            PassportPolicy? loaded = null;
-            try { loaded = sapi!.LoadModConfig<PassportPolicy>(PassportPolicy.FileName); }
-            catch (Exception ex) { sapi!.Logger.Error("[Passport] {0} is unreadable, using the defaults: {1}", PassportPolicy.FileName, ex.Message); }
-            if (loaded == null)
+            try
             {
-                loaded = new PassportPolicy();
-                try { sapi!.StoreModConfig(loaded, PassportPolicy.FileName); } catch { /* read-only config folder: defaults still apply */ }
+                var loaded = sapi!.LoadModConfig<PassportPolicy>(PassportPolicy.FileName);
+                if (loaded == null)
+                {
+                    if (File.Exists(Path.Combine(Vintagestory.API.Config.GamePaths.ModConfig, PassportPolicy.FileName)))
+                        throw new InvalidDataException("expected a policy object");
+                    loaded = new PassportPolicy();
+                    try { sapi.StoreModConfig(loaded, PassportPolicy.FileName); }
+                    catch (Exception ex) { sapi.Logger.Warning("[Passport] Could not write default policy: {0}", ex.Message); }
+                }
+                loaded.Categories = new(loaded.Categories ?? PassportPolicy.DefaultCategories(), StringComparer.OrdinalIgnoreCase);
+                loaded.Players = new(loaded.Players ?? new(), StringComparer.OrdinalIgnoreCase);
+                var problems = loaded.Problems().ToList();
+                if (problems.Count != 0) throw new InvalidDataException(string.Join(", ", problems));
+                policy = loaded;
+                PolicyError = null;
             }
-            loaded.Categories = new Dictionary<string, string>(loaded.Categories ?? PassportPolicy.DefaultCategories(), StringComparer.OrdinalIgnoreCase);
-            loaded.Players = new Dictionary<string, PassportPlayerPolicy>(loaded.Players ?? new(), StringComparer.OrdinalIgnoreCase);
-            policy = loaded;
+            catch (Exception ex)
+            {
+                PolicyError = $"Fix {PassportPolicy.FileName} and reload the policy before importing: {ex.Message}";
+                sapi!.Logger.Error("[Passport] {0}", PolicyError);
+            }
             return policy;
         }
 
@@ -321,12 +335,13 @@ namespace ArcanumLib.PlayerTransfer.Passport
 
         private void OnPlayerDisconnect(IServerPlayer player)
         {
-            if (player?.Entity == null) return;
+            if (!policy.WriteLiveCopies || PolicyError != null || player?.Entity == null) return;
             WriteLive(player);
         }
 
         private void OnWorldSave()
         {
+            if (!policy.WriteLiveCopies || PolicyError != null) return;
             foreach (var player in sapi!.World.AllOnlinePlayers.OfType<IServerPlayer>())
                 if (player.Entity != null) WriteLive(player);
         }
@@ -368,6 +383,10 @@ namespace ArcanumLib.PlayerTransfer.Passport
         public PassportReport Import(string exportId, string? onlyUid, bool apply)
         {
             var report = new PassportReport();
+            if (PolicyError != null) { report.Errors.Add(PolicyError); return report; }
+            if (ledger?.LoadFailed == true) { report.Errors.Add("Passport ledger failed to load. Restore it before importing."); return report; }
+            foreach (var problem in policy.Problems()) report.Errors.Add("policy: " + problem);
+            if (report.Errors.Count != 0) return report;
             if (!IsSafeId(exportId)) { report.Errors.Add("bad export id"); return report; }
             string dir = Path.Combine(RootPath, exportId);
             string manifestPath = Path.Combine(dir, "manifest.json");
@@ -381,8 +400,6 @@ namespace ArcanumLib.PlayerTransfer.Passport
             }
             if (string.Equals(manifest.SourceWorld, WorldId, StringComparison.Ordinal))
                 report.Add($"note: export '{exportId}' was written by THIS world; importing it merges the data with itself.");
-            foreach (var problem in policy.Problems()) report.Errors.Add("policy: " + problem);
-
             var tally = new SortedDictionary<string, int>(StringComparer.Ordinal);
             var worldHandlers = PlayerPassports.WorldSections.ToDictionary(w => w.Id, StringComparer.OrdinalIgnoreCase);
             foreach (var section in manifest.World ?? new List<PassportSection>())
@@ -630,10 +647,12 @@ namespace ArcanumLib.PlayerTransfer.Passport
 
         private void OnPlayerNowPlaying(IServerPlayer player)
         {
-            if (ledger == null || player?.Entity == null) return;
+            if (ledger == null || ledger.LoadFailed || player?.Entity == null || PolicyError != null) return;
             if (!ledger.Data.Pending.TryGetValue(player.PlayerUID, out var exports) || exports.Count == 0) return;
+            if (!policy.IsEnabled(player.PlayerUID, player.PlayerName) || policy.Problems().Any()) return;
             foreach (var exportId in exports.ToList())
             {
+                if (!IsSafeId(exportId)) continue;
                 string dir = Path.Combine(RootPath, exportId);
                 PlayerPassportFile? passport = null;
                 string? error = "export is gone";
@@ -699,7 +718,7 @@ namespace ArcanumLib.PlayerTransfer.Passport
 
         private static string SafeFolder(string s) => FileNameFor(s).Replace(".json", "");
 
-        public static bool IsSafeId(string id) => !string.IsNullOrWhiteSpace(id) && id.Length <= 64 && id.All(c => char.IsLetterOrDigit(c) || c == '-' || c == '_') && id != "live";
+        public static bool IsSafeId(string id) => !string.IsNullOrWhiteSpace(id) && id.Length <= 64 && id.All(c => char.IsLetterOrDigit(c) || c == '-' || c == '_') && !id.Equals("live", StringComparison.OrdinalIgnoreCase);
 
         public static string Sha256(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 

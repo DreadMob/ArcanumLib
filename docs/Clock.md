@@ -46,6 +46,7 @@ Positions are shape pixels (0…16 per block) of the block's own shape before it
 | `stormSpin` | `true` | Hands whirl during a temporal storm. |
 | `chimeSound`, `chimeRange`, `chimeVolume`, `chimeIntervalMs` | —, 300, 1, 1500 | The hour strike. |
 | `melodySound`, `newYearRange`, `warningRange` | chime, 600, 300 | New-year melody and storm warning. |
+| `newYearNoteIntervalMs`, `warningNoteIntervalMs` | 1800 each | Independent minimum gaps between notes. The server checks every 250 ms. Nonpositive values fall back to 1800 for that signal. |
 | `tickSound`, `tickRange`, `tickVolume`, `tickIntervalMs` | —, 10, 0.35, 1000 | Ticking, played locally to players in range. |
 | `windSound`, `windRange` | —, 16 | Played when a player opens the chime settings. |
 | `langPrefix` | `arcanumlib:` | Domain of the dialog's lang keys. |
@@ -54,3 +55,9 @@ Positions are shape pixels (0…16 per block) of the block's own shape before it
 
 - Right click opens the chime-hour dialog (`GuiDialogClock`); the server stores 24 hour bits per clock.
 - Name and description lang keys may omit the facing variant: `block-mymod:clock` serves `clock-north` and the rest.
+
+## Custom settings dialog
+
+Register a subclass of `BlockEntityClock` as the block entity. Override `CreateSettingsDialog(ICoreClientAPI capi, ClockSettingsData data)` to return a fresh, unopened `GuiDialog`. The [compiled example](https://github.com/DreadMob/ArcanumLib/blob/master/tests/Consumer/ExampleClock.cs) keeps the standard layout and changes the translation prefix. Supply the corresponding keys in your mod before registering it.
+
+For a new layout, implement `IClockSettingsDialog.UpdateFromServer(ClockSettingsData data)` on your dialog. Apply the server value without sending it back. When the player saves, send the serialized `ClockSettingsData` to the block position with `BlockEntityClock.PacketSave`. Bit zero of `EnabledHours` represents midnight, bit 23 represents 23:00 and zero disables all chimes. The block entity opens and closes the dialog.

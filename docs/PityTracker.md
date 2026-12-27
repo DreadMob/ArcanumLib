@@ -33,8 +33,8 @@ It persists via `ModDataStore` and can import legacy save data.
 using ArcanumLib.Core;
 using ArcanumLib.Progression;
 
-var tracker = ArcanumServices.Get<IPityTracker>()!;
-// or: var tracker = PityTracker.Current!;
+var tracker = PityTracker.Current;
+if (tracker == null) return; // no provider installed
 
 tracker.RegisterDefinition(new PityDefinition
 {
@@ -98,8 +98,8 @@ Returns 0 if a guarantee is already due, or -1 if the definition/player is not f
 ### Legacy migration
 
 ```csharp
-var tracker = ArcanumServices.Get<IPityTracker>()!;
-// or: var tracker = PityTracker.Current!;
+var tracker = PityTracker.Current;
+if (tracker == null) return; // no provider installed
 tracker.AddLegacyFallbackKey("anothermod:oldpity");
 ```
 
@@ -115,28 +115,11 @@ tracker.Save();
 
 ## ModSystem integration
 
+ArcanumLib leaves tracker creation to a consumer. Choose one provider per server. After the data system has started, publish the interface or reuse the existing instance.
+
 ```csharp
-public class MyPityModSystem : ModSystem
-{
-    private PityTracker? tracker;
-
-    public override void StartServerSide(ICoreServerAPI sapi)
-    {
-        tracker = ArcanumServices.Get<IPityTracker>()!;
-        // or: tracker = PityTracker.Current!;
-        // register definitions
-    }
-
-    public override void OnSaveGameData()
-    {
-        tracker?.Save();
-    }
-}
+var tracker = ArcanumServices.EnsureInitialized<IPityTracker>(
+    () => new PityTracker(sapi), ArcanumServiceScope.Server);
 ```
 
-## Thread-safety and lifecycle
-
-- All public methods on `PityTracker` are thread-safe (`_syncLock`).
-- `PityTracker.Current` is an `IPityTracker?` read-only facade backed by `ArcanumServices`. Register the instance with `ArcanumServices.Register(tracker, ArcanumServiceScope.Server)` and it will be returned here.
-- ArcanumLib does not create a tracker: the consuming mod constructs one with its own save key and publishes it (see the table in the README, *Service ownership*).
-- `RecordOpen` automatically marks the `ModDataStore` as dirty so the next `Save` persists.
+`PityTracker.Current` looks up `IPityTracker` in server scope. The default implementation uses the shared `arcanumlib` / `pity` store. Extra constructor strings are legacy import keys. Namespace each definition ID with your mod ID. `RecordOpen` marks the store dirty for the next save.

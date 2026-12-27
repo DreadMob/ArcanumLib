@@ -50,17 +50,15 @@ var sapi = registry?.Get<ICoreServerAPI>(ArcanumServiceScope.Server);
 
 ```csharp
 using ArcanumLib.Core;
-using ArcanumLib.Persistence;
+using ArcanumLib.Progression;
 
 var tracker = new PityTracker(sapi, "old:pity");
-ArcanumServices.Register(tracker, ArcanumServiceScope.Server);
+ArcanumServices.Register<IPityTracker>(tracker, ArcanumServiceScope.Server);
 ```
 
 ### Consume a service
 
 ```csharp
-var tracker = ArcanumServices.Get<IPityTracker>(); // searches all scopes
-// or explicitly server-side:
 var tracker = ArcanumServices.Get<IPityTracker>(ArcanumServiceScope.Server);
 
 tracker?.RecordOpen(playerUid, "my:milestone", rolledTier);
@@ -81,11 +79,7 @@ var tracker = ArcanumServices.EnsureInitialized(() => new PityTracker(sapi), Arc
 
 ### Shut down
 
-```csharp
-// ArcanumLibModSystem.Dispose already disposes the runtime on world unload.
-// For manual cleanup:
-ArcanumRuntime.Current?.Dispose();
-```
+Release the subscriptions your mod owns in `Dispose()`. Use `Unregister<T>(scope)` only for contracts you own. A dependent mod must leave the shared runtime and other mods' services alive. After registry disposal, `Register` and `EnsureInitialized` throw `ObjectDisposedException`.
 
 ## API
 
@@ -118,7 +112,7 @@ ArcanumRuntime.Current?.Dispose();
 ## Notes
 
 - Registration is thread-safe.
-- Use `T` as the service contract. For example, register `PityTracker` and resolve it via `ArcanumServices.Get<IPityTracker>()`.
+- Use `T` as the service contract. For example, register `IPityTracker` and resolve it via `ArcanumServices.Get<IPityTracker>()`.
 - Services that implement `IDisposable` are disposed by `Shutdown` and `Unregister`, once: an instance registered under several types or scopes is disposed when its last registration goes, and a service whose `Dispose` unregisters itself is not disposed again. `Register` replacing an instance that is still registered elsewhere does not dispose it.
 - Prefer explicit `Client` / `Server` scopes for side-specific services. `Get<T>()` without a scope searches `Global`, `Server`, `Client`, `World` in that order, so in singleplayer a call from client code finds the **server's** instance of a service both sides register (`IEventBusService`, `IEffectResistanceService`, `IStatusEffectService`). Code that knows its side uses `GetForSide<T>(side)` or `GetFor<T>(api)`. `ArcanumServices.ScopeFor(api)` gives the scope of an API.
 - `Get<T>` and `Get(Type)` return null when no runtime is active, making them safe for logging paths.

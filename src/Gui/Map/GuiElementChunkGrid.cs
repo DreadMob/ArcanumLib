@@ -54,6 +54,34 @@ public class GuiElementChunkGrid : GuiElement
     /// <summary>Zoom steps, unscaled pixels per chunk.</summary>
     public static readonly int[] ZoomSteps = { 6, 8, 10, 12, 16, 20, 24, 32, 40 };
 
+    /// <summary>Maximum live terrain tiles generated per frame.</summary>
+    public int MaxTerrainRendersPerFrame
+    {
+        get;
+        set { ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value); field = value; }
+    } = 8;
+
+    /// <summary>Maximum map database reads per frame. By default drain the queue.</summary>
+    public int MaxTerrainLookupsPerFrame
+    {
+        get;
+        set { ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value); field = value; }
+    } = int.MaxValue;
+
+    /// <summary>Delay between visible region requests when the view is unchanged, in milliseconds.</summary>
+    public int TerrainRequestIntervalMs
+    {
+        get;
+        set { ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value); field = value; }
+    } = 500;
+
+    /// <summary>Minimum delay between full repaints triggered by streamed tiles, in milliseconds.</summary>
+    public int TerrainRebakeMs
+    {
+        get;
+        set { ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value); field = value; }
+    } = 1000;
+
     /// <summary>Terrain thumbnails; null draws the unexplored fill only.</summary>
     public ChunkTerrainSource? Terrain { get; set; }
     /// <summary>Chunk at the centre of the element.</summary>
@@ -92,8 +120,6 @@ public class GuiElementChunkGrid : GuiElement
     private bool dirty = true;
     private int bakedTerrainVersion = -1;
     private long lastBakeMs;
-    /// <summary>Full Cairo rebake while terrain tiles stream in — each bake repaints the whole map, so keep it rare.</summary>
-    private const int TerrainRebakeMs = 1000;
     private long lastRequestMs;
     private Vec2i? hover;
     private int hoverTexCell = -1;
@@ -274,7 +300,7 @@ public class GuiElementChunkGrid : GuiElement
         long now = api.ElapsedMilliseconds;
         if (Terrain != null)
         {
-            if (now - lastRequestMs > 500 || dirty)
+            if (dirty || now < lastRequestMs || now - lastRequestMs > TerrainRequestIntervalMs)
             {
                 lastRequestMs = now;
                 var g = Geometry;
@@ -283,8 +309,8 @@ public class GuiElementChunkGrid : GuiElement
                         Terrain.Request(x, z);
                 if (MarkerPos?.Invoke() is { } mp && (Math.Abs(mp.X - markerBakedX) > 8 || Math.Abs(mp.Z - markerBakedZ) > 8)) dirty = true;
             }
-            Terrain.Process(8);
-            if (Terrain.Version != bakedTerrainVersion && now - lastBakeMs > TerrainRebakeMs) dirty = true;
+            Terrain.Process(MaxTerrainRendersPerFrame, MaxTerrainLookupsPerFrame);
+            if (Terrain.Version != bakedTerrainVersion && (now < lastBakeMs || now - lastBakeMs > TerrainRebakeMs)) dirty = true;
         }
 
         if (dirty) { dirty = false; lastBakeMs = now; Bake(); }

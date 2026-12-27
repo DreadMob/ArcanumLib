@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using ArcanumLib.Caching;
 using ArcanumLib.Gui.Theme;
 using Cairo;
 using SkiaSharp;
@@ -33,20 +34,32 @@ public static class ImageIconCache
 {
     private static ICoreClientAPI? _capi;
     private static readonly ConcurrentDictionary<string, ImageSurface?> _surfaces = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, long> _missing = new(StringComparer.OrdinalIgnoreCase);
-    private const long MissingRetryMs = 60000;
+    private static readonly CooldownCache<string> _missing = new(StringComparer.OrdinalIgnoreCase);
+    private const int DefaultRetryMs = 60000;
+    private const int DefaultMaxMissing = 1024;
+    private static int _retryMs;
+    private static int _maxMissing;
 
-    /// <summary>Initializes the cache with the given client API, disposing any previously cached surfaces.</summary>
-    /// <param name="capi">The client API used to resolve asset paths.</param>
+    /// <summary>Attach to a client. Repeated calls on the same client preserve its retry settings.</summary>
     public static void Init(ICoreClientAPI capi)
     {
-        if (_capi == capi) return;
+        if (_capi != capi) Init(capi, DefaultRetryMs, DefaultMaxMissing);
+    }
 
-        // Dispose any existing surfaces before switching contexts.
-        Dispose();
-
+    /// <summary>
+    /// Configure missing assets for the shared client cache on the render thread.
+    /// A zero retry delay disables suppression. Changing the policy clears only recorded misses.
+    /// </summary>
+    public static void Init(ICoreClientAPI capi, int missingRetryMs, int maxMissing = DefaultMaxMissing)
+    {
+        ArgumentNullException.ThrowIfNull(capi);
+        ArgumentOutOfRangeException.ThrowIfNegative(missingRetryMs);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxMissing);
+        if (_capi != capi) Dispose();
+        else if (_retryMs != missingRetryMs || _maxMissing != maxMissing) _missing.Clear();
         _capi = capi;
-        _missing.Clear();
+        _retryMs = missingRetryMs;
+        _maxMissing = maxMissing;
     }
 
     /// <summary>Releases all resources used by the current object.</summary>
@@ -66,6 +79,7 @@ public static class ImageIconCache
         }
         _surfaces.Clear();
         _missing.Clear();
+        _capi = null;
     }
 
     /// <summary>
@@ -76,6 +90,7 @@ public static class ImageIconCache
     public static void Evict(string assetPath)
     {
         if (string.IsNullOrWhiteSpace(assetPath)) return;
+        _missing.Remove(assetPath);
         if (_surfaces.TryRemove(assetPath, out var s))
         {
             try { s?.Dispose(); }
@@ -90,9 +105,7 @@ public static class ImageIconCache
     public static void Preload(string assetPath)
     {
         if (string.IsNullOrWhiteSpace(assetPath) || _capi == null) return;
-        if (IsRecentlyMissing(assetPath)) return;
-        var surface = GetOrLoadSurface(assetPath);
-        if (surface == null) RecordMissing(assetPath);
+        GetOrLoadSurface(assetPath);
     }
 
     /// <summary>Attempts to draw icon and returns a value indicating whether the operation succeeded.</summary>
@@ -110,15 +123,8 @@ public static class ImageIconCache
         if (string.IsNullOrWhiteSpace(assetPath) || _capi == null || radius <= 0)
             return false;
 
-        if (IsRecentlyMissing(assetPath))
-            return false;
-
         var surface = GetOrLoadSurface(assetPath);
-        if (surface == null)
-        {
-            RecordMissing(assetPath);
-            return false;
-        }
+        if (surface == null) return false;
 
         ctx.Save();
 
@@ -170,35 +176,25 @@ public static class ImageIconCache
         if (_surfaces.TryGetValue(assetPath, out var cached) && cached != null)
             return cached;
 
+        if (_capi == null) return null;
+        long now = _capi.ElapsedMilliseconds;
+        if (_missing.IsSuppressed(assetPath, now, _retryMs, _maxMissing)) return null;
+
         try
         {
-            var loc = new AssetLocation(assetPath.ToLowerInvariant());
-            var surface = LoadSurface(loc);
+            var surface = LoadSurface(new AssetLocation(assetPath.ToLowerInvariant()));
             if (surface != null)
             {
-                if (_surfaces.TryGetValue(assetPath, out var existing) && existing != null)
-                {
-                    try { existing.Dispose(); }
-                    catch (Exception ex)
-                    {
-                        _capi?.Logger?.Warning("[ImageIconCache] failed to dispose existing surface for '{0}': {1}", assetPath, ex.Message);
-                    }
-                }
                 _surfaces[assetPath] = surface;
+                return surface;
             }
-            else
-            {
-                RecordMissing(assetPath);
-            }
-
-            return surface;
         }
         catch (Exception ex)
         {
             _capi?.Logger.Warning("[ImageIconCache] failed to load icon '{0}': {1}", assetPath, ex.Message);
-            RecordMissing(assetPath);
-            return null;
         }
+        if (_retryMs > 0) _missing.Record(assetPath, now, _maxMissing);
+        return null;
     }
 
     private static ImageSurface? LoadSurface(AssetLocation loc)
@@ -337,21 +333,6 @@ public static class ImageIconCache
 
         Marshal.Copy(pixels, 0, surface.DataPtr, length);
         surface.MarkDirty();
-    }
-
-    private static bool IsRecentlyMissing(string assetPath)
-    {
-        if (!_missing.TryGetValue(assetPath, out long failedAt)) return false;
-        long now = _capi?.World?.ElapsedMilliseconds ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (now - failedAt < MissingRetryMs) return true;
-        _missing.Remove(assetPath, out _);
-        return false;
-    }
-
-    private static void RecordMissing(string assetPath)
-    {
-        long now = _capi?.World?.ElapsedMilliseconds ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        _missing[assetPath] = now;
     }
 
     private static void DrawHexagonPath(Context ctx, double cx, double cy, double r)

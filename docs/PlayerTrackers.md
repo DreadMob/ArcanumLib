@@ -79,3 +79,7 @@ bool there = PlayerInLandTracker.IsPlayerInClaim(uid, "Market square");
 ```
 
 Values are cached and refreshed by the tick (`TickIntervalMs`, default 1000). The tick runs only while one of the three events has a subscriber; without one `GetPlayerClaim` looks the claim up directly. The static events of both trackers are emptied when the server stops, so subscribe again in every `StartServerSide`.
+
+## Displaying player names
+
+Use `PlayerPrivacy.PublicName(sapi, uid, name, viewer)` when displaying a server-side name and `CanSee` before exposing profile details. The player and staff with `kick` or `controlserver` can see hidden identities. `SetHidden` refuses staff requests to hide. The setting is stored in server player data across worlds. This hides presentation in participating mods. Nearby clients still receive watched attributes. Keep private information server-side.

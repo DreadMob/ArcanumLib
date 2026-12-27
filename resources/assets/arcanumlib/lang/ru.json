@@ -1,4 +1,8 @@
 {
+ "config-save-failed": "Не удалось сохранить настройки.",
+ "config-validation-failed": "Настройки не прошли проверку.",
+ "gui-pending": "Применяем изменения…",
+ "gui-pending-timeout": "Сервер не подтвердил изменения.",
  "privacy-unknown": "Неизвестный",
  "clock-settings-title": "Часы бьют в",
  "clock-settings-hint": "Нажмите на стрелку, чтобы переключить бой.",

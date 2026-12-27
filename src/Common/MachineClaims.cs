@@ -20,7 +20,7 @@ public static class MachineClaims
 {
     /// <summary>Shortest gap between two refusal messages of one machine.</summary>
     public const long TellEveryMs = 4000;
-    private static readonly ConditionalWeakTable<object, StrongBox<long>> LastTold = new();
+    private static readonly ConditionalWeakTable<object, StrongBox<WorldTimer>> LastTold = new();
 
     /// <summary>A moving machine works for <paramref name="player"/> (its driver; null = unclaimed land only).</summary>
     public static bool MayWork(Entity machine, IPlayer? player, BlockPos pos, EnumBlockAccessFlags flag)
@@ -60,8 +60,6 @@ public static class MachineClaims
     internal static bool TimeToTell(object machine, long nowMs)
     {
         var told = LastTold.GetOrCreateValue(machine);
-        if (told.Value != 0 && nowMs - told.Value < TellEveryMs) return false;
-        told.Value = nowMs;
-        return true;
+        lock (told) return told.Value.TryStart(nowMs, TellEveryMs);
     }
 }

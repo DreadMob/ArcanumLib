@@ -1,8 +1,8 @@
 using System;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
-using System.Threading;
+using ArcanumLib.Caching;
 using ArcanumLib.Core;
 using Vintagestory.API.Common;
 
@@ -115,8 +115,14 @@ public sealed class CategorizedLogger : ICategorizedLogger, IDisposable
     void ICategorizedLogger.ApplyConfig(LogConfig config)
     {
         if (config == null) return;
-        Config = config;
-        UpdateBaseLogPath();
+        lock (gate)
+        {
+            if (disposed) return;
+            Config = config;
+            debugWindows.Clear();
+            UpdateBaseLogPath();
+            if (baseLogPath == null) CloseWriters();
+        }
         api?.Logger?.Notification("[{0}] Config applied (mode: {1}).", _consolePrefix, config.Mode);
     }
 
@@ -124,14 +130,12 @@ public sealed class CategorizedLogger : ICategorizedLogger, IDisposable
     private readonly string _logFolderName;
     private readonly string _consolePrefix;
     private string? baseLogPath;
-    private readonly ConcurrentDictionary<string, StreamWriter?> writers = new();
-    private readonly ConcurrentDictionary<string, object> writeLocks = new();
-    private readonly ConcurrentDictionary<string, long> lastLogMsByKey = new();
-    private readonly SemaphoreSlim flushSemaphore = new(1, 1);
-    private long lastFlushMs = 0;
-    private const long FlushIntervalMs = 5000;
-    private const long DebugThrottleMs = 1000;
-    private bool disposed = false;
+    // A flush, config change or disposal must never race a write to the same StreamWriter.
+    private readonly object gate = new();
+    private readonly Dictionary<string, StreamWriter> writers = new();
+    private readonly CooldownCache<(string Category, string Message)> debugWindows = new();
+    private long lastFlushMs;
+    private bool disposed;
 
     /// <summary>
     /// Current logging configuration.
@@ -253,7 +257,7 @@ public sealed class CategorizedLogger : ICategorizedLogger, IDisposable
     }
 
     /// <summary>
-    /// Write a debug log entry (throttled by <see cref="DebugThrottleMs" /> to avoid per-tick bloat).
+    /// Write a debug log entry (throttled by <see cref="LogConfig.DebugThrottleMs" /> to avoid per-tick bloat).
     /// </summary>
     /// <param name="category">The category value.</param>
     /// <param name="message">The message.</param>
@@ -327,47 +331,50 @@ public sealed class CategorizedLogger : ICategorizedLogger, IDisposable
         return Config.Mode == LogMode.Verbose;
     }
 
+    private long NowMs()
+    {
+        try { return api?.World?.ElapsedMilliseconds ?? Environment.TickCount64; }
+        catch { return Environment.TickCount64; } // The world may already have unloaded.
+    }
+
     private bool ShouldThrottle(string category, string message)
     {
-        long now = 0;
-        try
+        lock (gate)
         {
-            now = api?.World?.ElapsedMilliseconds ?? 0L;
-        }
-        catch
-        {
+            if (disposed) return true;
+            var key = (category, message);
+            long now = NowMs();
+            int interval = Config.DebugThrottleMs;
+            int capacity = Config.MaxDebugKeys;
+            if (debugWindows.IsSuppressed(key, now, interval, capacity)) return true;
+            if (interval > 0) debugWindows.Record(key, now, capacity);
             return false;
         }
-
-        var key = $"{category}:{message}";
-        var existing = lastLogMsByKey.AddOrUpdate(key, now, (_, last) =>
-        {
-            if (now - last < DebugThrottleMs) return last;
-            return now;
-        });
-
-        return existing != now;
     }
 
     private void WriteLog(string category, string level, string message)
     {
-        if (disposed) return;
-
         try
         {
-            var writer = GetOrCreateWriter(category);
-            if (writer == null) return;
-
-            var timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff");
-            var logLine = $"[{timestamp}] [{level}] {message}";
-
-            var lockObj = writeLocks.GetOrAdd(category, _ => new object());
-            lock (lockObj)
+            lock (gate)
             {
-                writer.WriteLine(logLine);
-            }
+                if (disposed || !Config.EnableFileLog || string.IsNullOrWhiteSpace(baseLogPath)) return;
 
-            TryAutoFlush();
+                var relative = category.Replace("..", "").Replace("\\", "/").Trim('/');
+                if (Path.IsPathRooted(relative)) throw new ArgumentException("Expected a relative log category.", nameof(category));
+                var logFile = Path.GetFullPath(Path.Combine(baseLogPath, relative + ".log"));
+                if (!writers.TryGetValue(logFile, out var writer))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(logFile)!);
+                    writer = new StreamWriter(logFile, append: true);
+                    writers.Add(logFile, writer);
+                    api?.Logger?.Debug($"[{_consolePrefix}] Created log file: {logFile}");
+                }
+
+                writer.WriteLine($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{level}] {message}");
+                long now = NowMs();
+                if (now < lastFlushMs || now - lastFlushMs >= Config.FlushIntervalMs) FlushWriters(now);
+            }
         }
         catch (Exception ex)
         {
@@ -375,170 +382,51 @@ public sealed class CategorizedLogger : ICategorizedLogger, IDisposable
         }
     }
 
-    private StreamWriter? GetOrCreateWriter(string category)
+    private void FlushWriters(long now)
     {
-        if (writers.TryGetValue(category, out var existing))
-            return existing;
-
-        var lockObj = writeLocks.GetOrAdd(category, _ => new object());
-        lock (lockObj)
+        foreach (var writer in writers.Values)
         {
-            if (writers.TryGetValue(category, out existing))
-                return existing;
-
-            try
-            {
-                if (!Config.EnableFileLog || string.IsNullOrWhiteSpace(baseLogPath))
-                {
-                    return null;
-                }
-
-                var sanitized = category.Replace("..", "").Replace("\\", "/").Trim('/');
-                var logFile = Path.Combine(baseLogPath, sanitized + ".log");
-
-                var dir = Path.GetDirectoryName(logFile);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                }
-
-                // Append to avoid truncating an existing log; a concurrent GetOrAdd could otherwise
-                // call the factory twice and the second FileMode.Create would wipe the first writer.
-                var stream = new FileStream(logFile, FileMode.Append, FileAccess.Write, FileShare.Read);
-                var writer = new StreamWriter(stream) { AutoFlush = false };
-
-                writers[category] = writer;
-
-                api?.Logger?.Debug($"[{_consolePrefix}] Created log file: {logFile}");
-                return writer;
-            }
-            catch (Exception ex)
-            {
-                api?.Logger?.Error("[{0}] Failed to create writer for '{1}': {2}", _consolePrefix, category, ex);
-                return null;
-            }
+            try { writer.Flush(); }
+            catch (Exception ex) { api?.Logger?.Warning("[{0}] Failed to flush writer: {1}", _consolePrefix, ex); }
         }
+        lastFlushMs = now;
     }
 
-    private void TryAutoFlush()
-    {
-        long now = 0;
-        try
-        {
-            now = api?.World?.ElapsedMilliseconds ?? 0;
-        }
-        catch
-        {
-            return;
-        }
-
-        var last = Interlocked.Read(ref lastFlushMs);
-
-        if (now - last < FlushIntervalMs) return;
-
-        if (flushSemaphore.Wait(0))
-        {
-            try
-            {
-                try
-                {
-                    now = api?.World?.ElapsedMilliseconds ?? 0;
-                }
-                catch
-                {
-                    return;
-                }
-
-                last = Interlocked.Read(ref lastFlushMs);
-
-                if (now - last >= FlushIntervalMs)
-                {
-                    Interlocked.Exchange(ref lastFlushMs, now);
-
-                    foreach (var writer in writers.Values)
-                    {
-                        try
-                        {
-                            writer?.Flush();
-                        }
-                        catch (Exception ex)
-                        {
-                            api?.Logger?.Warning("[{0}] Failed to flush writer: {1}", _consolePrefix, ex);
-                        }
-                    }
-                }
-            }
-            finally
-            {
-                flushSemaphore.Release();
-            }
-        }
-    }
-
-    /// <summary>
-    /// Flush all log writers immediately.
-    /// </summary>
+    /// <summary>Flush all log writers immediately.</summary>
     public void FlushAll()
     {
-        if (flushSemaphore.Wait(3000))
+        lock (gate)
         {
-            try
-            {
-                foreach (var writer in writers.Values)
-                {
-                    try
-                    {
-                        writer?.Flush();
-                    }
-                    catch (Exception ex)
-                    {
-                        api?.Logger?.Warning("[{0}] Failed to flush writer: {1}", _consolePrefix, ex);
-                    }
-                }
-                Interlocked.Exchange(ref lastFlushMs, api?.World?.ElapsedMilliseconds ?? 0);
-            }
-            finally
-            {
-                flushSemaphore.Release();
-            }
+            if (!disposed) FlushWriters(NowMs());
         }
+    }
+
+    private void CloseWriters()
+    {
+        foreach (var writer in writers.Values)
+        {
+            try { writer.Dispose(); }
+            catch (Exception ex) { api?.Logger?.Warning("[{0}] Failed to dispose writer: {1}", _consolePrefix, ex); }
+        }
+        writers.Clear();
     }
 
     /// <summary>Releases all resources used by the current object.</summary>
     public void Dispose()
     {
-        if (disposed) return;
-        disposed = true;
-
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+            CloseWriters();
+            debugWindows.Clear();
+        }
         try
         {
-            FlushAll();
-
-            foreach (var writer in writers.Values)
-            {
-                try
-                {
-                    writer?.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    api?.Logger?.Warning("[{0}] Failed to dispose writer: {1}", _consolePrefix, ex);
-                }
-            }
-
-            writers.Clear();
-            writeLocks.Clear();
-            lastLogMsByKey.Clear();
-
             api?.Logger?.Notification("[{0}] Disposed and all logs flushed.", _consolePrefix);
-        }
-        catch (Exception ex)
-        {
-            api?.Logger?.Error("[{0}] Error during disposal: {1}", _consolePrefix, ex);
         }
         finally
         {
-            flushSemaphore.Dispose();
             // Only this instance's own registrations: a private logger (or an older one) must not remove the registered one.
             var registry = ArcanumRuntime.Current?.Services;
             registry?.UnregisterInstance<CategorizedLogger>(this);
