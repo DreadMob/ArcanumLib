@@ -16,7 +16,7 @@ namespace ArcanumLib.PlayerTransfer
     {
         // Chat interprets angle brackets as VTML and pipes as message separators.
         private const string TransferUsage = "/arcanum transfer FROM TO [confirm]";
-        private const string Usage = TransferUsage + "\n/arcanum transfer status";
+        private const string Usage = TransferUsage + "\n/arcanum transfer FROM TO claims [confirm]\n/arcanum transfer status";
 
         public static void Register(ICoreServerAPI sapi, PlayerTransferModSystem system)
         {
@@ -28,6 +28,7 @@ namespace ArcanumLib.PlayerTransfer
                     .WithArgs(
                         sapi.ChatCommands.Parsers.OptionalWord("from"),
                         sapi.ChatCommands.Parsers.OptionalWord("to"),
+                        sapi.ChatCommands.Parsers.OptionalWord("mode"),
                         sapi.ChatCommands.Parsers.OptionalWord("confirm"))
                     .HandleWith(args => Handle(sapi, system, args))
                 .EndSubCommand();
@@ -60,11 +61,26 @@ namespace ArcanumLib.PlayerTransfer
             if (string.Equals(fromUid, toUid, StringComparison.OrdinalIgnoreCase))
                 return TextCommandResult.Error("Source and target are the same account.");
 
+            string? fourth = args[3] as string;
+            if (string.Equals(confirm, "claims", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    return system.RepairLimits(fromUid, toUid, fromName, toName,
+                        string.Equals(fourth, "confirm", StringComparison.OrdinalIgnoreCase));
+                }
+                catch (Exception ex)
+                {
+                    sapi.Logger.Error("[PlayerTransfer] Claim limit repair {0} -> {1} failed: {2}", fromUid, toUid, ex);
+                    return TextCommandResult.Error("Claim limit repair failed. Check /arcanum transfer status and the server log.");
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(fourth)) return TextCommandResult.Error(Usage);
             if (!string.Equals(confirm, "confirm", StringComparison.OrdinalIgnoreCase))
             {
                 var what = PlayerDataTransfer.All.Select(p => p.Id)
                     .Concat(PlayerDataTransfer.AfterTransferSteps.Select(s => s.id))
-                    .Append("player attributes").Distinct(StringComparer.OrdinalIgnoreCase);
+                    .Append("extra land claim areas and volume").Append("player attributes").Distinct(StringComparer.OrdinalIgnoreCase);
                 return TextCommandResult.Success(
                     $"This moves ALL progress of {fromName} onto {toName} and leaves {fromName} with none: {string.Join(", ", what)}. " +
                     $"Numbers add up with what {toName} already has. It cannot be undone.\nRun: /arcanum transfer {fromName} {toName} confirm");

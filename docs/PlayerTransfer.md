@@ -21,6 +21,17 @@ When upgrading, an existing pending entry resumes on login without repeating the
 
 Only data covered by registered participants or keys moves. Review the report for failed or deferred steps.
 
+## Extra land claim limits
+
+A full account transfer includes extra claim areas and volume. Server bonuses and the matching character attributes represent the same credit. The larger copy on each account counts once, then the two accounts' bonuses add up. Base role limits, existing land ownership and separate chunk budgets are unchanged.
+
+For an older, **completed** transfer with missing bonuses, use the following commands with the original and new player names or UIDs. Check that the preview matches what is missing, especially if the target has already had a manual adjustment.
+
+1. `/arcanum transfer FROM TO claims` previews the remaining bonuses without changes.
+2. `/arcanum transfer FROM TO claims confirm` moves only those bonuses and their registered one-time grant flags. It skips world participants, rewards and website steps. An offline recipient gets the bonuses on login.
+
+An empty source has nothing to transfer. If a delivery is pending, check `/arcanum transfer status` before doing anything else.
+
 ## Registering your data
 
 Any per-player store a mod keeps must register a participant next to its data, or it silently stays on the old account:

@@ -64,6 +64,7 @@ namespace ArcanumLib.PlayerTransfer
         private static readonly List<Action<IServerPlayer>> AfterLiftHooks = new();
         private static readonly List<Action<IServerPlayer, ITreeAttribute>> AccountMergeHooks = new();
         private static readonly List<Action<IServerPlayer, ITreeAttribute, ISet<string>>> BeforeMergeHooks = new();
+        private static readonly HashSet<string> ClaimFlags = new(StringComparer.Ordinal);
         private static readonly HashSet<string> PrivateKeys = new(StringComparer.Ordinal);
         private static readonly List<(string id, Action<PlayerTransferContext, Action<string>> step)> AfterSteps = new();
         private static readonly Dictionary<string, bool> Prefixes = new(StringComparer.OrdinalIgnoreCase);
@@ -185,6 +186,14 @@ namespace ArcanumLib.PlayerTransfer
             lock (Gate) return CustomDataMergers.TryGetValue(key, out var m) ? m : null;
         }
 
+        /// <summary>One-time grants attached to land limits, also moved by an explicit claim-limit repair.</summary>
+        public static void RegisterClaimLimitFlagPrefix(string prefix)
+        {
+            if (!string.IsNullOrWhiteSpace(prefix)) lock (Gate) ClaimFlags.Add(prefix);
+        }
+
+        internal static string[] ClaimFlagPrefixes { get { lock (Gate) return ClaimFlags.ToArray(); } }
+
         /// <summary>Exact key in Entity.Attributes. Never put server-only data into WatchedAttributes.</summary>
         public static void RegisterPrivateAttributeKey(string key)
         {
@@ -277,6 +286,7 @@ namespace ArcanumLib.PlayerTransfer
                 AccountMergeHooks.Clear();
                 BeforeMergeHooks.Clear();
                 PrivateKeys.Clear();
+                ClaimFlags.Clear();
                 AfterSteps.Clear();
                 CustomDataMergers.Clear();
                 CustomDataPrefixes.Clear();

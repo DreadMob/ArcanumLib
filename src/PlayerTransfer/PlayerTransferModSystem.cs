@@ -27,12 +27,14 @@ namespace ArcanumLib.PlayerTransfer
         /// <summary>The source's registered WorldData mod-data blobs (key -> base64).</summary>
         public Dictionary<string, string> Moddata { get; set; } = new();
         public bool Extracted { get; set; }
+        public bool ClaimLimitsOnly { get; set; }
     }
 
     // Read offline characters without rewriting the game's entire serialized player record.
     // Only the exact keys captured here are removed at the source's next login, before gameplay.
     public sealed class TransferCleanup
     {
+        public bool ClaimLimitsOnly { get; set; }
         public string[] Watched { get; set; } = Array.Empty<string>();
         public string[] Private { get; set; } = Array.Empty<string>();
         public string[] Moddata { get; set; } = Array.Empty<string>();
@@ -49,7 +51,7 @@ namespace ArcanumLib.PlayerTransfer
     /// server-side player data (CustomPlayerData) immediately, and the progress WatchedAttributes
     /// from the live character or its saved record. Only delivery needs an online target.
     /// </summary>
-    public class PlayerTransferModSystem : ModSystem
+    public partial class PlayerTransferModSystem : ModSystem
     {
         private ICoreServerAPI? sapi;
         private IModDataStore<PendingPlayerTransferData>? store;
@@ -245,7 +247,17 @@ namespace ArcanumLib.PlayerTransfer
                 if (dst.WorldData.GetModdata(kv.Key) == null)
                     dst.WorldData.SetModdata(kv.Key, Convert.FromBase64String(kv.Value));
             PlayerDataMerge.MergeTree(dst.Entity.Attributes, privateData);
-            MergeAttributes(dst, snapshot);
+            if (p.ClaimLimitsOnly)
+            {
+                ApplyLimits(dst, snapshot);
+                foreach (var kv in snapshot)
+                    if (kv.Value is BoolAttribute flag && flag.value)
+                    {
+                        dst.Entity.WatchedAttributes.SetBool(kv.Key, true);
+                        dst.Entity.WatchedAttributes.MarkPathDirty(kv.Key);
+                    }
+            }
+            else MergeAttributes(dst, snapshot);
             store!.Data.Pending.Remove(p);
             store.MarkDirty();
             sapi!.Logger.Notification("[PlayerTransfer] entity progress of {0} merged into {1}", p.FromName, p.ToName);
@@ -264,17 +276,33 @@ namespace ArcanumLib.PlayerTransfer
             foreach (string key in PlayerDataTransfer.WorldModdata)
                 if (readModdata(key) is { } blob) p.Moddata[key] = Convert.ToBase64String(blob);
 
+            var serverData = live?.ServerData ?? sapi!.PlayerData.GetPlayerDataByUid(p.FromUid);
+            CaptureLimits(serverData, watched, selected);
+            ParkSnapshot(p, selected, privateData, live, serverData);
+        }
+
+        private void ParkSnapshot(PendingPlayerTransfer p, TreeAttribute selected, TreeAttribute privateData,
+            IServerPlayer? live, IServerPlayerData? serverData)
+        {
             // Build both snapshots before removing anything from the source.
             p.Snapshot = Convert.ToBase64String(selected.ToBytes());
             p.PrivateSnapshot = Convert.ToBase64String(privateData.ToBytes());
             var cleanup = new TransferCleanup
             {
+                ClaimLimitsOnly = p.ClaimLimitsOnly,
                 Watched = selected.Select(kv => kv.Key).ToArray(),
                 Private = privateData.Select(kv => kv.Key).ToArray(),
                 Moddata = p.Moddata.Keys.ToArray()
             };
-            if (live == null) store!.Data.Cleanup[p.FromUid] = cleanup;
-            else RemoveCaptured(live, cleanup);
+            if (serverData != null)
+            {
+                if (selected.HasAttribute(Areas)) serverData.ExtraLandClaimAreas = 0;
+                if (selected.HasAttribute(Volume)) serverData.ExtraLandClaimAllowance = 0;
+            }
+            if (live != null) RemoveCaptured(live, cleanup);
+            else if (store!.Data.Cleanup.TryGetValue(p.FromUid, out var prior))
+                prior.Watched = prior.Watched.Union(cleanup.Watched).ToArray();
+            else store.Data.Cleanup[p.FromUid] = cleanup;
             p.Extracted = true;
             store!.MarkDirty();
         }
@@ -285,6 +313,7 @@ namespace ArcanumLib.PlayerTransfer
             foreach (var key in cleanup.Private) player.Entity.Attributes.RemoveAttribute(key);
             foreach (var key in cleanup.Moddata) player.WorldData.RemoveModdata(key);
             player.Entity.WatchedAttributes.MarkAllDirty();
+            if (cleanup.ClaimLimitsOnly) return;
             foreach (var hook in PlayerDataTransfer.AfterEntityLiftHooks)
             {
                 try { hook(player); }
@@ -322,8 +351,10 @@ namespace ArcanumLib.PlayerTransfer
             var wa = player.Entity.WatchedAttributes;
             var prepared = new HashSet<string>(StringComparer.Ordinal);
             foreach (var hook in PlayerDataTransfer.BeforeEntityMergeHooks) hook(player, snapshot, prepared);
+            ApplyLimits(player, snapshot);
             foreach (var kv in snapshot.ToList())
             {
+                if (kv.Key == Areas || kv.Key == Volume) continue;
                 if (prepared.Contains(kv.Key))
                 {
                     wa[kv.Key] = kv.Value.Clone();
