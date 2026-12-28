@@ -9,8 +9,8 @@ namespace ArcanumLib.PlayerTransfer
     /// <summary>
     /// <c>/arcanum transfer &lt;from&gt; &lt;to&gt; [confirm]</c> — moves all progress of one account onto another (an
     /// account change) through every registered participant, then the after-transfer steps (website database and the
-    /// like). Mod data moves at once, the progress kept on the player entities when each account is next online; the
-    /// source ends up with none. <c>/arcanum transfer status</c> lists transfers still waiting for an account to join.
+    /// like). Mod data moves at once, character progress can be read offline and is delivered when the target is online.
+    /// The original account loses its captured data before resuming play. <c>/arcanum transfer status</c> lists transfers still waiting for an account to join.
     /// </summary>
     public static class PlayerTransferCommands
     {

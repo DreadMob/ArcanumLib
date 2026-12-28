@@ -23,6 +23,7 @@ namespace ArcanumLib.PlayerTransfer.Passport
         public sealed class Result
         {
             public ITreeAttribute WatchedAttributes { get; init; } = new TreeAttribute();
+            public ITreeAttribute Attributes { get; init; } = new TreeAttribute();
             public Dictionary<string, byte[]> Moddata { get; init; } = new();
 
             /// <summary>"memory" or "savegame".</summary>
@@ -47,6 +48,7 @@ namespace ArcanumLib.PlayerTransfer.Passport
                 return new Result
                 {
                     WatchedAttributes = memory.EntityPlayer.WatchedAttributes,
+                    Attributes = memory.EntityPlayer.Attributes,
                     Moddata = new Dictionary<string, byte[]>(memory.ModData ?? new Dictionary<string, byte[]>()),
                     Source = "memory",
                 };
@@ -97,7 +99,7 @@ namespace ArcanumLib.PlayerTransfer.Passport
             }
             entity.Code = new AssetLocation("game:player");
             entity.FromBytes(reader, false);
-            return new Result { WatchedAttributes = entity.WatchedAttributes, Moddata = moddata, Source = "savegame" };
+            return new Result { WatchedAttributes = entity.WatchedAttributes, Attributes = entity.Attributes, Moddata = moddata, Source = "savegame" };
         }
     }
 }

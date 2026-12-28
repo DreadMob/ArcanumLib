@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Vintagestory.API.Datastructures;
 using Vintagestory.API.Server;
 
 namespace ArcanumLib.PlayerTransfer
@@ -46,7 +47,7 @@ namespace ArcanumLib.PlayerTransfer
         /// <summary>
         /// Moves the data immediately. Runs on the server thread when the command executes, so both
         /// accounts may be offline; data that only exists on a live player entity belongs in
-        /// <see cref="PlayerDataTransfer.EntityAttributePrefixes" /> instead (applied when each account joins).
+        /// <see cref="PlayerDataTransfer.EntityAttributePrefixes" /> instead (delivered when the target is online).
         /// </summary>
         void Transfer(PlayerTransferContext ctx);
     }
@@ -60,6 +61,10 @@ namespace ArcanumLib.PlayerTransfer
         private static readonly object Gate = new();
         private static readonly List<IPlayerDataTransfer> Participants = new();
         private static readonly List<Action<IServerPlayer>> AfterEntityMergeHooks = new();
+        private static readonly List<Action<IServerPlayer>> AfterLiftHooks = new();
+        private static readonly List<Action<IServerPlayer, ITreeAttribute>> AccountMergeHooks = new();
+        private static readonly List<Action<IServerPlayer, ITreeAttribute, ISet<string>>> BeforeMergeHooks = new();
+        private static readonly HashSet<string> PrivateKeys = new(StringComparer.Ordinal);
         private static readonly List<(string id, Action<PlayerTransferContext, Action<string>> step)> AfterSteps = new();
         private static readonly Dictionary<string, bool> Prefixes = new(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, Func<string, string, string>> CustomDataMergers = new(StringComparer.OrdinalIgnoreCase);
@@ -87,7 +92,7 @@ namespace ArcanumLib.PlayerTransfer
         /// <summary>
         /// Player WatchedAttributes whose key starts with one of these prefixes are progress and move
         /// with the account (e.g. "vsquest:", "alegacyvsquest:"). They live on the entity, so they are
-        /// lifted off the source when it next joins and merged into the target when it joins.
+        /// read from the live character or its save and merged into the target when it joins.
         /// </summary>
         /// <param name="prefix">Key prefix, e.g. "vsquest:ach".</param>
         /// <param name="fillOnly">Copy only when the target has no such key (pending rewards, per-quest slots), never merge.</param>
@@ -136,7 +141,7 @@ namespace ArcanumLib.PlayerTransfer
         }
 
         /// <summary>
-        /// IServerPlayer.WorldData mod-data keys (only reachable while the player is online) that move
+        /// IServerPlayer.WorldData mod-data keys that move
         /// with the account. Byte blobs cannot be merged: the target keeps its own value if it has one.
         /// </summary>
         public static void RegisterWorldModdataKey(string key)
@@ -179,6 +184,38 @@ namespace ArcanumLib.PlayerTransfer
         {
             lock (Gate) return CustomDataMergers.TryGetValue(key, out var m) ? m : null;
         }
+
+        /// <summary>Exact key in Entity.Attributes. Never put server-only data into WatchedAttributes.</summary>
+        public static void RegisterPrivateAttributeKey(string key)
+        {
+            if (!string.IsNullOrWhiteSpace(key)) lock (Gate) PrivateKeys.Add(key);
+        }
+
+        /// <summary>Clear runtime state and refresh the old account after removing its progress.</summary>
+        public static void OnAfterEntityLift(Action<IServerPlayer> hook)
+        {
+            if (hook != null) lock (Gate) AfterLiftHooks.Add(hook);
+        }
+
+        /// <summary>
+        /// Prepare the incoming watched keys for an account merge. Add a key to the last argument
+        /// when its prepared value already includes the target and must skip the generic merge.
+        /// </summary>
+        public static void OnBeforeEntityMerge(Action<IServerPlayer, ITreeAttribute, ISet<string>> hook)
+        {
+            if (hook != null) lock (Gate) BeforeMergeHooks.Add(hook);
+        }
+
+        /// <summary>Account-only postprocessing such as settling incoming paid rewards. Never runs for passports.</summary>
+        public static void OnAfterAccountMerge(Action<IServerPlayer, ITreeAttribute> hook)
+        {
+            if (hook != null) lock (Gate) AccountMergeHooks.Add(hook);
+        }
+
+        internal static IReadOnlyList<Action<IServerPlayer, ITreeAttribute>> AfterAccountMergeHooks { get { lock (Gate) return AccountMergeHooks.ToList(); } }
+        internal static IReadOnlyList<string> PrivateAttributeKeys { get { lock (Gate) return PrivateKeys.ToList(); } }
+        internal static IReadOnlyList<Action<IServerPlayer>> AfterEntityLiftHooks { get { lock (Gate) return AfterLiftHooks.ToList(); } }
+        internal static IReadOnlyList<Action<IServerPlayer, ITreeAttribute, ISet<string>>> BeforeEntityMergeHooks { get { lock (Gate) return BeforeMergeHooks.ToList(); } }
 
         /// <summary>Called on the target after entity attributes were merged in (e.g. to recount derived totals).</summary>
         public static void OnAfterEntityMerge(Action<IServerPlayer> hook)
@@ -236,6 +273,10 @@ namespace ArcanumLib.PlayerTransfer
             {
                 Participants.Clear();
                 AfterEntityMergeHooks.Clear();
+                AfterLiftHooks.Clear();
+                AccountMergeHooks.Clear();
+                BeforeMergeHooks.Clear();
+                PrivateKeys.Clear();
                 AfterSteps.Clear();
                 CustomDataMergers.Clear();
                 CustomDataPrefixes.Clear();

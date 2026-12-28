@@ -14,8 +14,10 @@ nav_order: 43
 
 1. Every registered participant moves its data at once (both accounts may be offline).
 2. `ServerData.CustomPlayerData` keys under registered prefixes move.
-3. Progress kept on the player **entities** (watched attributes, `WorldData` mod data) is parked in a pending store: it is lifted off the source when it next joins and merged into the target when that one joins.
+3. Registered character data is captured from the online player or the saved character. The target receives it immediately if online or on the next login. If the old record cannot be read, the transfer stays queued for a login. The source loses the captured keys immediately if online or at the start of its next session.
 4. After-transfer steps run for data outside the world (a website database).
+
+When upgrading, an existing pending entry resumes on login without repeating the world or website steps. An empty status means no delivery is pending. Do not repeat an entire transfer to refresh a client. A pending source or an offline source awaiting cleanup cannot be debited again.
 
 Only data covered by registered participants or keys moves. Review the report for failed or deferred steps.
 
@@ -42,6 +44,10 @@ PlayerDataTransfer.Register("mymod-reputation", ctx =>
 | `RegisterEntityAttributePrefix(prefix, fillOnly)` | Player watched attributes that are progress. This is an **allow-list**: most mod keys on a player are transient state. `fillOnly` copies only when the target has no such key (pending rewards), never merges. |
 | `ExcludeEntityAttributePrefix(prefix)` | Transient keys under an allowed prefix (combat tags, bindings). |
 | `RegisterEntityAttributeSelector(attrs => keys)` | Data-driven key names that no fixed prefix covers. |
+| `RegisterPrivateAttributeKey(key)` | Exact server-only `Entity.Attributes` key. Account transfers only. |
+| `OnAfterEntityLift(player => …)` | Invalidate caches and refresh the original account after removing captured data. |
+| `OnBeforeEntityMerge((player, incoming, prepared) => …)` | Prepare incoming watched keys for an account transfer. Add a key to `prepared` when its value already includes the destination. |
+| `OnAfterAccountMerge((player, incoming) => …)` | Process transferred rewards after account data is merged. Skipped for passports. |
 | `RegisterWorldModdataKey(key)` | `IServerPlayer.WorldData` mod data; byte blobs cannot merge, the target keeps its own. |
 | `RegisterCustomDataPrefix(prefix)`, `RegisterCustomDataMerger(key, merge)` | `ServerData.CustomPlayerData` keys; a merger for structured string values (`a=1;b=2`). |
 | `OnAfterEntityMerge(player => …)` | Recount derived totals on the target after its attributes were merged. |
