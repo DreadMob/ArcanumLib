@@ -9,6 +9,17 @@ namespace ArcanumLib.Tests.Unit;
 public class HologramTextureOptionsTests
 {
     [Fact]
+    public void SourceColorOverridesOnlyThatHologramAndPreservesRgba()
+    {
+        var style = new HologramTextureOptions { TextColor = new RGBA(.95, .9, .8, 1) };
+        var custom = style.WithSourceColor(new[] { .18, .45, .82, .75 });
+        Assert.Equal(new RGBA(.18, .45, .82, .75), custom.TextColor);
+        Assert.Equal(new RGBA(.95, .9, .8, 1), style.TextColor);
+        Assert.Equal(style.TextColor, style.WithSourceColor(null).TextColor);
+        Assert.Equal(style.TextColor, style.WithSourceColor(new[] { .1, .2, .3 }).TextColor);
+    }
+
+    [Fact]
     public void Defaults_AreSane()
     {
         var opts = new HologramTextureOptions();

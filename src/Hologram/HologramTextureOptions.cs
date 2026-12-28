@@ -62,6 +62,14 @@ public class HologramTextureOptions
     /// </summary>
     public IHologramLineRenderer? RenderLine { get; set; }
 
+    internal HologramTextureOptions WithSourceColor(double[]? color)
+    {
+        var options = Clone();
+        if (color is { Length: >= 4 })
+            options.TextColor = new RGBA(color[0], color[1], color[2], color[3]);
+        return options;
+    }
+
     /// <summary>
     /// Creates a shallow copy of these options. Useful for applying per-source overrides.
     /// </summary>

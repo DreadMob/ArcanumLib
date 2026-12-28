@@ -108,7 +108,8 @@ public class SingleHologramRenderer : IRenderer, IDisposable
         {
             string? text = _source.GetHologramText();
             if (string.IsNullOrWhiteSpace(text)) return;
-            _texture = HologramTextureGenerator.Generate(_capi, text, _options, version, _texture);
+            var options = _options.WithSourceColor(_source.GetHologramColor());
+            _texture = HologramTextureGenerator.Generate(_capi, text, options, version, _texture);
         }
 
         if (_texture?.Texture == null || _texture.Texture.TextureId == 0) return;

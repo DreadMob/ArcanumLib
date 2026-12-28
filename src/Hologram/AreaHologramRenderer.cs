@@ -1,7 +1,6 @@
 using ArcanumLib.Common;
 using System;
 using System.Collections.Generic;
-using ArcanumLib.Gui.Theme;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
@@ -165,7 +164,7 @@ public class AreaHologramRenderer : IRenderer, IDisposable
                 if (string.IsNullOrWhiteSpace(text)) continue;
 
                 remaining--;
-                var options = GetOptionsForSource(entry.Source);
+                var options = _options.WithSourceColor(entry.Source.GetHologramColor());
                 entry.Texture = HologramTextureGenerator.Generate(_capi, text, options, version, entry.Texture);
             }
 
@@ -279,15 +278,6 @@ public class AreaHologramRenderer : IRenderer, IDisposable
         _lastCacheRefreshPx = px;
         _lastCacheRefreshPy = py;
         _lastCacheRefreshPz = pz;
-    }
-
-    private HologramTextureOptions GetOptionsForSource(IHologramTextSource source)
-    {
-        var options = _options.Clone();
-        var color = source.GetHologramColor();
-        if (color is { Length: >= 4 })
-            options.TextColor = new RGBA(color[0], color[1], color[2], color[3]);
-        return options;
     }
 
     private static int DivFloor(int a, int b)
