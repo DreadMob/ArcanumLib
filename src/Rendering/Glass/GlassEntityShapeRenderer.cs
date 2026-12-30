@@ -30,15 +30,37 @@ public class GlassEntityShapeRenderer : EntityShapeRenderer
     public GlassEntityShapeRenderer(Entity entity, ICoreClientAPI api) : base(entity, api) { }
 
     /// <summary>Glass faces of <paramref name="mesh"/> (null when there are none) and the rest.</summary>
-    public static (MeshData solid, MeshData? glass) Split(MeshData mesh)
+    public static (MeshData solid, MeshData? glass) Split(MeshData mesh) => Split(mesh, consume: false);
+
+    // Only onMeshReady owns the incoming tessellation. Keep the public Split non-mutating.
+    internal static (MeshData solid, MeshData? glass) Split(MeshData mesh, bool consume)
     {
         var passes = mesh.RenderPassesAndExtraBits;
         int faces = mesh.VerticesCount / mesh.VerticesPerFace;
         if (passes == null || mesh.RenderPassCount < faces) return (mesh, null);
 
-        bool any = false;
-        for (int i = 0; i < faces && !any; i++) any = IsGlass(passes[i]);
-        if (!any) return (mesh, null);
+        int panes = 0;
+        for (int i = 0; i < faces; i++) if (IsGlass(passes[i])) panes++;
+        if (panes == 0) return (mesh, null);
+
+        if (panes < faces && StandardQuads(mesh, faces))
+        {
+            var body = consume ? mesh : Allocate(mesh, faces - panes);
+            var windows = Allocate(mesh, panes);
+            int b = 0, w = 0;
+            for (int start = 0; start < faces;)
+            {
+                bool transparent = IsGlass(passes[start]);
+                int end = start + 1;
+                while (end < faces && IsGlass(passes[end]) == transparent) end++;
+                if (transparent) CopyFaces(mesh, start, windows, ref w, end - start);
+                else CopyFaces(mesh, start, body, ref b, end - start);
+                start = end;
+            }
+            Finish(body, b);
+            Finish(windows, w);
+            return (body, windows);
+        }
 
         var solid = mesh.EmptyClone();
         solid.AddMeshData(mesh, i => !IsGlass(passes[i]));
@@ -47,13 +69,75 @@ public class GlassEntityShapeRenderer : EntityShapeRenderer
         return (solid, glass);
     }
 
+    // Single atlas page, four vertices per face, optional joint and damage channels.
+    // Leave other layouts and texture remapping to the game's filtered AddMeshData.
+    private static bool StandardQuads(MeshData m, int faces)
+    {
+        static bool Scalar<T>(CustomMeshDataPart<T>? part, int count) where T : struct =>
+            part == null || (part.Count == count && part.InterleaveSizes is [1] &&
+                part.InterleaveStride == 0 && part.InterleaveOffsets is null or [0] &&
+                !part.Instanced && part.BaseOffset == 0 && part.StaticDraw);
+        return m.VerticesPerFace == 4 && m.IndicesPerFace == 6 &&
+            m.VerticesCount == 4 * faces && m.IndicesCount == 6 * faces &&
+            m.TextureIds is { Length: 1 } && m.TextureIndicesCount == faces &&
+            m.Uv != null && m.Rgba != null && m.Flags != null &&
+            !m.XyzInstanced && !m.UvInstanced && !m.RgbaInstanced && !m.FlagsInstanced && !m.IndicesInstanced &&
+            m.XyzOffset == 0 && m.UvOffset == 0 && m.RgbaOffset == 0 && m.FlagsOffset == 0 &&
+            m.NormalsOffset == 0 && m.IndicesOffset == 0 && m.mode == default &&
+            m.CustomShorts == null && m.CustomBytes == null &&
+            Scalar(m.CustomInts, m.VerticesCount) && Scalar(m.CustomFloats, m.VerticesCount);
+    }
+
+    private static MeshData Allocate(MeshData source, int faces)
+    {
+        int n = 4 * faces;
+        var result = new MeshData(n, 6 * faces, withNormals: source.Normals != null)
+            { TextureIds = [source.TextureIds[0]] };
+        if (source.CustomInts is { } ints)
+            result.CustomInts = new CustomMeshDataPartInt(n)
+                { InterleaveSizes = [1], InterleaveOffsets = ints.InterleaveOffsets == null ? null : [0] };
+        if (source.CustomFloats is { } floats)
+            result.CustomFloats = new CustomMeshDataPartFloat(n)
+                { InterleaveSizes = [1], InterleaveOffsets = floats.InterleaveOffsets == null ? null : [0] };
+        return result;
+    }
+
+    private static void CopyFaces(MeshData src, int first, MeshData dst, ref int written, int count)
+    {
+        int from = 4 * first, to = 4 * written, n = 4 * count;
+        written += count;
+        if (src == dst && from == to) return;
+        // A window may be just six of several thousand faces. Shift entire runs towards
+        // the front. Array.Copy handles the overlap and indices are read before overwrite.
+        Array.Copy(src.xyz, from * 3, dst.xyz, to * 3, n * 3);
+        Array.Copy(src.Uv, from * 2, dst.Uv, to * 2, n * 2);
+        Array.Copy(src.Rgba, from * 4, dst.Rgba, to * 4, n * 4);
+        Array.Copy(src.Flags, from, dst.Flags, to, n);
+        if (src.Normals != null) Array.Copy(src.Normals, from, dst.Normals, to, n);
+        if (src.CustomInts != null) Array.Copy(src.CustomInts.Values, from, dst.CustomInts.Values, to, n);
+        if (src.CustomFloats != null) Array.Copy(src.CustomFloats.Values, from, dst.CustomFloats.Values, to, n);
+        int start = 6 * first, target = 6 * (written - count);
+        for (int i = 0; i < 6 * count; i++) dst.Indices[target + i] = src.Indices[start + i] + (to - from);
+    }
+
+    private static void Finish(MeshData mesh, int faces)
+    {
+        mesh.VerticesCount = 4 * faces;
+        mesh.IndicesCount = 6 * faces;
+        mesh.TextureIndicesCount = faces; // all zero, one atlas page
+        if (mesh.CustomInts != null) mesh.CustomInts.Count = mesh.VerticesCount;
+        if (mesh.CustomFloats != null) mesh.CustomFloats.Count = mesh.VerticesCount;
+        // Match filtered AddMeshData, which discards per-face tessellator metadata.
+        mesh.RenderPassCount = mesh.XyzFacesCount = mesh.ColorMapIdsCount = mesh.NormalsCount = 0;
+    }
+
     // the low bits hold the pass; +1024 marks DisableRandomDrawOffset
     private static bool IsGlass(short pass) => (pass & 0x3ff) == TransparentPass;
 
     /// <inheritdoc />
     protected override void onMeshReady(MeshData meshData)
     {
-        var (solid, glass) = Split(meshData);
+        var (solid, glass) = Split(meshData, consume: true);
         _glassRef?.Dispose();
         _glassRef = null;
         if (glass != null && glass.VerticesCount > 0 && !capi.IsShuttingDown)
